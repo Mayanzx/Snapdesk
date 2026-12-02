@@ -9,30 +9,15 @@ import threading
 from pathlib import Path
 
 import pystray
-from PIL import Image, ImageDraw
 
 from . import core
+from .icon import make_icon
 from .platforms import get_backend
 from .storage import LayoutStore
 
 APP_NAME = "Snapdesk"
 LAUNCHER = Path(__file__).resolve().parent.parent / "Snapdesk.pyw"
-
-
-def make_icon() -> Image.Image:
-    """Desenha o ícone: quatro 'janelas' em grade."""
-    size = 64
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    color = (59, 130, 246, 255)
-    gap, pad = 6, 4
-    half = (size - 2 * pad - gap) // 2
-    for col in range(2):
-        for row in range(2):
-            x = pad + col * (half + gap)
-            y = pad + row * (half + gap)
-            d.rounded_rectangle([x, y, x + half, y + half], radius=6, fill=color)
-    return img
+FROZEN = getattr(sys, "frozen", False)  # True quando roda como .exe/.app instalado
 
 
 def _osascript(script: str) -> str | None:
@@ -87,10 +72,13 @@ MAC_PLIST = Path.home() / "Library" / "LaunchAgents" / "com.snapdesk.app.plist"
 LINUX_DESKTOP = Path.home() / ".config" / "autostart" / "snapdesk.desktop"
 
 
-def _python_gui() -> Path:
+def _launch_args() -> list[str]:
+    """Comando para abrir o Snapdesk no login."""
+    if FROZEN:
+        return [sys.executable]
     exe = Path(sys.executable)
     pythonw = exe.with_name("pythonw.exe")
-    return pythonw if pythonw.exists() else exe
+    return [str(pythonw if pythonw.exists() else exe), str(LAUNCHER)]
 
 
 def startup_enabled() -> bool:
@@ -112,7 +100,7 @@ def set_startup(enabled: bool) -> None:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
             if enabled:
-                winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, f'"{_python_gui()}" "{LAUNCHER}"')
+                winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, " ".join(f'"{a}"' for a in _launch_args()))
             else:
                 try:
                     winreg.DeleteValue(k, APP_NAME)
@@ -124,12 +112,14 @@ def set_startup(enabled: bool) -> None:
         target.unlink(missing_ok=True)
         return
     target.parent.mkdir(parents=True, exist_ok=True)
+    plist_args = "".join("<string>%s</string>" % a for a in _launch_args())
+    cmdline = " ".join('"%s"' % a for a in _launch_args())
     if sys.platform == "darwin":
         target.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.snapdesk.app</string>
-  <key>ProgramArguments</key><array><string>{sys.executable}</string><string>{LAUNCHER}</string></array>
+  <key>ProgramArguments</key><array>{plist_args}</array>
   <key>RunAtLoad</key><true/>
 </dict></plist>
 """, encoding="utf-8")
@@ -137,7 +127,7 @@ def set_startup(enabled: bool) -> None:
         target.write_text(f"""[Desktop Entry]
 Type=Application
 Name={APP_NAME}
-Exec="{sys.executable}" "{LAUNCHER}"
+Exec={cmdline}
 X-GNOME-Autostart-enabled=true
 """, encoding="utf-8")
 
@@ -250,7 +240,30 @@ def show_error(msg: str) -> None:
         root.destroy()
 
 
+_instance_lock = None
+
+
+def already_running() -> bool:
+    """Evita dois ícones na bandeja se o app for aberto duas vezes."""
+    global _instance_lock
+    if sys.platform == "win32":
+        import ctypes
+        _instance_lock = ctypes.windll.kernel32.CreateMutexW(None, False, "SnapdeskMutex")
+        return ctypes.windll.kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+    import fcntl
+    import tempfile
+    _instance_lock = open(Path(tempfile.gettempdir()) / f"snapdesk-{os.getuid()}.lock", "w")
+    try:
+        fcntl.flock(_instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+
+
 def main() -> None:
+    if already_running():
+        show_error("O Snapdesk já está aberto. Procure o ícone perto do relógio.")
+        return
     try:
         app = TrayApp()
     except Exception as e:  # noqa: BLE001 - mostra o motivo em vez de fechar em silêncio
