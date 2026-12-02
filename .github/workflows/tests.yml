@@ -1,0 +1,41 @@
+name: Testes
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Testes da lógica
+        run: python -m unittest discover -s tests -t . -v
+      - name: Backend do Windows lista monitores e janelas
+        if: runner.os == 'Windows'
+        run: |
+          python -m snapdesk monitores
+          python -m snapdesk janelas
+      - name: Backend do Linux (X11 virtual)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q xvfb openbox xterm
+          Xvfb :99 -screen 0 1920x1080x24 & sleep 1
+          export DISPLAY=:99
+          openbox & sleep 1
+          xterm -geometry 80x24+50+50 & sleep 1
+          python -m snapdesk monitores
+          python -m snapdesk janelas
+          python -m snapdesk salvar CI
+          python -m snapdesk aplicar CI
+      - name: Backend do macOS importa
+        if: runner.os == 'macOS'
+        run: python -c "import snapdesk.platforms.macos"

@@ -1,0 +1,265 @@
+"""Ícone na bandeja do sistema (perto do relógio) com o menu de layouts."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pystray
+from PIL import Image, ImageDraw
+
+from . import core
+from .platforms import get_backend
+from .storage import LayoutStore
+
+APP_NAME = "Snapdesk"
+LAUNCHER = Path(__file__).resolve().parent.parent / "Snapdesk.pyw"
+
+
+def make_icon() -> Image.Image:
+    """Desenha o ícone: quatro 'janelas' em grade."""
+    size = 64
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    color = (59, 130, 246, 255)
+    gap, pad = 6, 4
+    half = (size - 2 * pad - gap) // 2
+    for col in range(2):
+        for row in range(2):
+            x = pad + col * (half + gap)
+            y = pad + row * (half + gap)
+            d.rounded_rectangle([x, y, x + half, y + half], radius=6, fill=color)
+    return img
+
+
+def _osascript(script: str) -> str | None:
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _esc(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def ask_name(title: str, prompt: str) -> str | None:
+    """Caixinha para digitar o nome do layout."""
+    if sys.platform == "darwin":
+        # No Mac a interface só pode rodar na thread principal, então usamos o diálogo do sistema.
+        name = _osascript(f'text returned of (display dialog "{_esc(prompt)}" default answer "" '
+                          f'with title "{_esc(title)}")')
+    else:
+        import tkinter as tk
+        from tkinter import simpledialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            name = simpledialog.askstring(title, prompt, parent=root)
+        finally:
+            root.destroy()
+    return name.strip() if name and name.strip() else None
+
+
+def confirm(title: str, msg: str) -> bool:
+    if sys.platform == "darwin":
+        return _osascript(f'button returned of (display dialog "{_esc(msg)}" with title "{_esc(title)}" '
+                          f'buttons {{"Não", "Sim"}} default button "Sim")') == "Sim"
+    import tkinter as tk
+    from tkinter import messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    try:
+        return messagebox.askyesno(title, msg, parent=root)
+    finally:
+        root.destroy()
+
+
+# --- Iniciar com o sistema -------------------------------------------------
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+MAC_PLIST = Path.home() / "Library" / "LaunchAgents" / "com.snapdesk.app.plist"
+LINUX_DESKTOP = Path.home() / ".config" / "autostart" / "snapdesk.desktop"
+
+
+def _python_gui() -> Path:
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
+    return pythonw if pythonw.exists() else exe
+
+
+def startup_enabled() -> bool:
+    if sys.platform == "win32":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+                winreg.QueryValueEx(k, APP_NAME)
+                return True
+        except OSError:
+            return False
+    if sys.platform == "darwin":
+        return MAC_PLIST.exists()
+    return LINUX_DESKTOP.exists()
+
+
+def set_startup(enabled: bool) -> None:
+    if sys.platform == "win32":
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            if enabled:
+                winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, f'"{_python_gui()}" "{LAUNCHER}"')
+            else:
+                try:
+                    winreg.DeleteValue(k, APP_NAME)
+                except OSError:
+                    pass
+        return
+    target = MAC_PLIST if sys.platform == "darwin" else LINUX_DESKTOP
+    if not enabled:
+        target.unlink(missing_ok=True)
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        target.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.snapdesk.app</string>
+  <key>ProgramArguments</key><array><string>{sys.executable}</string><string>{LAUNCHER}</string></array>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+""", encoding="utf-8")
+    else:
+        target.write_text(f"""[Desktop Entry]
+Type=Application
+Name={APP_NAME}
+Exec="{sys.executable}" "{LAUNCHER}"
+X-GNOME-Autostart-enabled=true
+""", encoding="utf-8")
+
+
+# --- App da bandeja ---------------------------------------------------------
+
+class TrayApp:
+    def __init__(self) -> None:
+        self.store = LayoutStore()
+        self.backend = get_backend()
+        self.busy = threading.Lock()
+        self.icon = pystray.Icon("snapdesk", make_icon(), APP_NAME, menu=pystray.Menu(self._menu_items))
+
+    def notify(self, msg: str) -> None:
+        try:
+            self.icon.notify(msg, APP_NAME)
+        except Exception:  # noqa: BLE001 - notificação é opcional
+            pass
+
+    def _bg(self, fn, *args) -> None:
+        threading.Thread(target=fn, args=args, daemon=True).start()
+
+    def _action(self, fn, *args):
+        # pystray conta os argumentos da função, então criamos uma sem argumentos.
+        def run():
+            self._bg(fn, *args)
+        return run
+
+    # Ações
+    def apply_layout(self, name: str) -> None:
+        if not self.busy.acquire(blocking=False):
+            self.notify("Já estou aplicando um layout, aguarde.")
+            return
+        try:
+            layout = self.store.get(name)
+            if not layout:
+                self.notify(f"Layout '{name}' não encontrado.")
+                return
+            missing: list[str] = []
+            core.apply(self.backend, layout,
+                       log=lambda m: missing.append(m) if "não encontrada" in m else None)
+            self.notify(f"'{name}' aplicado." + (f" {len(missing)} janela(s) não encontrada(s)." if missing else ""))
+        finally:
+            self.busy.release()
+
+    def save_current(self) -> None:
+        name = ask_name("Salvar layout", "Nome do layout (ex.: Trabalho, Jogos):")
+        if not name:
+            return
+        if name in self.store.names() and not confirm("Salvar layout", f"Já existe '{name}'. Substituir?"):
+            return
+        layout = core.capture(self.backend, name)
+        self.store.save(layout)
+        self.icon.update_menu()
+        self.notify(f"'{name}' salvo com {len(layout.windows)} janelas.")
+
+    def delete_layout(self, name: str) -> None:
+        if confirm("Excluir layout", f"Excluir o layout '{name}'?"):
+            self.store.delete(name)
+            self.icon.update_menu()
+
+    def open_folder(self) -> None:
+        folder = self.store.path.parent
+        folder.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(folder)  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
+
+    def toggle_startup(self) -> None:
+        set_startup(not startup_enabled())
+        self.icon.update_menu()
+
+    # Menu (montado de novo toda vez que é aberto)
+    def _menu_items(self):
+        names = self.store.names()
+        if names:
+            for n in names:
+                yield pystray.MenuItem(n, self._action(self.apply_layout, n))
+        else:
+            yield pystray.MenuItem("Nenhum layout salvo", None, enabled=False)
+        yield pystray.Menu.SEPARATOR
+        yield pystray.MenuItem("Salvar layout atual...", lambda: self._bg(self.save_current))
+        if names:
+            yield pystray.MenuItem("Excluir layout", pystray.Menu(*[
+                pystray.MenuItem(n, self._action(self.delete_layout, n)) for n in names
+            ]))
+        yield pystray.MenuItem("Abrir pasta dos layouts", lambda: self.open_folder())
+        yield pystray.MenuItem("Iniciar com o Windows" if sys.platform == "win32" else "Iniciar com o sistema",
+                               lambda: self.toggle_startup(), checked=lambda _it: startup_enabled())
+        yield pystray.Menu.SEPARATOR
+        yield pystray.MenuItem("Sair", lambda: self.icon.stop())
+
+    def run(self) -> None:
+        self.icon.run()
+
+
+def show_error(msg: str) -> None:
+    if sys.platform == "darwin":
+        _osascript(f'display dialog "{_esc(msg)}" with title "{APP_NAME}" buttons {{"OK"}} with icon stop')
+        return
+    import tkinter as tk
+    from tkinter import messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        messagebox.showerror(APP_NAME, msg, parent=root)
+    finally:
+        root.destroy()
+
+
+def main() -> None:
+    try:
+        app = TrayApp()
+    except Exception as e:  # noqa: BLE001 - mostra o motivo em vez de fechar em silêncio
+        show_error(str(e))
+        return
+    if sys.platform.startswith("linux"):
+        from .platforms.linux import session_warning
+        warning = session_warning()
+        if warning:
+            app.icon.run(setup=lambda icon: (setattr(icon, "visible", True), app.notify(warning)))
+            return
+    app.run()
