@@ -7,6 +7,7 @@ Uso:
     python -m snapdesk salvar "Trabalho"
     python -m snapdesk aplicar "Trabalho"
     python -m snapdesk listar
+    python -m snapdesk links "Trabalho" mail.google.com jira.empresa.com
     python -m snapdesk excluir "Trabalho"
 """
 
@@ -33,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("nome")
     a.add_argument("--nao-abrir", action="store_true", help="não abre apps que estiverem fechados")
     sub.add_parser("listar", help="lista os layouts salvos")
+    lk = sub.add_parser("links", help="mostra ou define os links que abrem com o layout")
+    lk.add_argument("nome")
+    lk.add_argument("urls", nargs="*", help="novos links (substituem os atuais); use --limpar para remover")
+    lk.add_argument("--limpar", action="store_true")
     d = sub.add_parser("excluir", help="exclui um layout")
     d.add_argument("nome")
     args = p.parse_args(argv)
@@ -48,6 +53,16 @@ def main(argv: list[str] | None = None) -> int:
         names = store.names()
         print("\n".join(names) if names else "Nenhum layout salvo ainda.")
         print(f"\n(arquivo: {store.path})")
+        return 0
+    if args.cmd == "links":
+        layout = store.get(args.nome)
+        if not layout:
+            print(f"Layout '{args.nome}' não encontrado.")
+            return 1
+        if args.urls or args.limpar:
+            layout.urls = [] if args.limpar else core.parse_urls(" ".join(args.urls))
+            store.save(layout)
+        print("\n".join(layout.urls) if layout.urls else "Nenhum link neste layout.")
         return 0
     if args.cmd == "excluir":
         print("Excluído." if store.delete(args.nome) else "Layout não encontrado.")

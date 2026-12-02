@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import time
+import webbrowser
 from typing import Callable
 
 from .model import Layout, Monitor, Rect, WindowEntry, WindowInfo
@@ -99,8 +100,29 @@ def _pick(entry: WindowEntry, pool: list[WindowInfo]) -> WindowInfo | None:
     return same_exe[0]
 
 
+def normalize_url(text: str) -> str | None:
+    """Aceita 'jira.empresa.com' ou 'https://...'. Devolve None para linhas vazias/comentários."""
+    url = text.strip()
+    if not url or url.startswith("#"):
+        return None
+    if "://" not in url and not url.startswith(("mailto:", "file:")):
+        url = "https://" + url
+    return url
+
+
+def parse_urls(text: str) -> list[str]:
+    """Um link por linha (ou separados por espaço)."""
+    urls: list[str] = []
+    for line in text.splitlines():
+        if line.strip().startswith("#"):
+            continue
+        urls.extend(u for u in (normalize_url(part) for part in line.split()) if u)
+    return urls
+
+
 def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
-          timeout: float = 20.0, log: Log = print) -> None:
+          timeout: float = 20.0, log: Log = print,
+          open_url: Callable[[str], object] = webbrowser.open_new_tab, url_wait: float = 4.0) -> None:
     mon_map = match_monitors(layout.monitors, backend.monitors())
     pending = list(layout.windows)
     used: set[int] = set()
@@ -122,6 +144,21 @@ def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
             pending.remove(entry)
 
     place_available()
+
+    # Links: abrem no navegador padrão. Se o navegador estava fechado, a janela que ele abrir
+    # é reaproveitada para a posição salva (em vez de abrir o navegador duas vezes).
+    if layout.urls:
+        for url in layout.urls:
+            try:
+                open_url(url)
+                log(f"  link: {url}")
+            except Exception as e:  # noqa: BLE001
+                log(f"  não consegui abrir {url}: {e}")
+        deadline = time.monotonic() + url_wait
+        while pending and time.monotonic() < deadline:
+            time.sleep(0.5)
+            place_available()
+
     if not pending or not launch_missing:
         return
 

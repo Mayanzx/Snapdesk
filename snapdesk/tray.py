@@ -49,6 +49,45 @@ def ask_name(title: str, prompt: str) -> str | None:
     return name.strip() if name and name.strip() else None
 
 
+LINKS_HELP = ("Links que abrem no navegador junto com o layout '{name}'.\n"
+              "Um por linha. Ex.: mail.google.com")
+
+
+def ask_links(name: str, current: list[str]) -> list[str] | None:
+    """Edita a lista de links do layout. Devolve None se a pessoa cancelar."""
+    if sys.platform == "darwin":
+        # O diálogo do Mac tem uma linha só: links separados por espaço.
+        text = _osascript(
+            f'text returned of (display dialog "{_esc(LINKS_HELP.format(name=name))} (separe por espaço)" '
+            f'default answer "{_esc(" ".join(current))}" with title "{APP_NAME}")')
+        return None if text is None else core.parse_urls(text)
+
+    import tkinter as tk
+
+    result: dict[str, list[str] | None] = {"urls": None}
+    root = tk.Tk()
+    root.title(f"{APP_NAME}: links de '{name}'")
+    root.attributes("-topmost", True)
+    root.resizable(True, True)
+    tk.Label(root, text=LINKS_HELP.format(name=name), justify="left").pack(padx=12, pady=(12, 6), anchor="w")
+    box = tk.Text(root, width=60, height=10, undo=True)
+    box.pack(padx=12, fill="both", expand=True)
+    box.insert("1.0", "\n".join(current))
+    box.focus_set()
+
+    def ok() -> None:
+        result["urls"] = core.parse_urls(box.get("1.0", "end"))
+        root.destroy()
+
+    buttons = tk.Frame(root)
+    buttons.pack(padx=12, pady=12, anchor="e")
+    tk.Button(buttons, text="Cancelar", width=10, command=root.destroy).pack(side="right", padx=(6, 0))
+    tk.Button(buttons, text="Salvar", width=10, command=ok, default="active").pack(side="right")
+    root.bind("<Escape>", lambda _e: root.destroy())
+    root.mainloop()
+    return result["urls"]
+
+
 def confirm(title: str, msg: str) -> bool:
     if sys.platform == "darwin":
         return _osascript(f'button returned of (display dialog "{_esc(msg)}" with title "{_esc(title)}" '
@@ -180,9 +219,23 @@ class TrayApp:
         if name in self.store.names() and not confirm("Salvar layout", f"Já existe '{name}'. Substituir?"):
             return
         layout = core.capture(self.backend, name)
+        old = self.store.get(name)
+        if old:
+            layout.urls = old.urls  # mantém os links ao salvar por cima
         self.store.save(layout)
         self.icon.update_menu()
         self.notify(f"'{name}' salvo com {len(layout.windows)} janelas.")
+
+    def edit_links(self, name: str) -> None:
+        layout = self.store.get(name)
+        if not layout:
+            return
+        urls = ask_links(name, layout.urls)
+        if urls is None:
+            return
+        layout.urls = urls
+        self.store.save(layout)
+        self.notify(f"'{name}': {len(urls)} link(s) salvos." if urls else f"'{name}': sem links.")
 
     def delete_layout(self, name: str) -> None:
         if confirm("Excluir layout", f"Excluir o layout '{name}'?"):
@@ -212,6 +265,9 @@ class TrayApp:
         yield pystray.Menu.SEPARATOR
         yield pystray.MenuItem("Salvar layout atual...", lambda: self._bg(self.save_current))
         if names:
+            yield pystray.MenuItem("Links do navegador", pystray.Menu(*[
+                pystray.MenuItem(n, self._action(self.edit_links, n)) for n in names
+            ]))
             yield pystray.MenuItem("Excluir layout", pystray.Menu(*[
                 pystray.MenuItem(n, self._action(self.delete_layout, n)) for n in names
             ]))

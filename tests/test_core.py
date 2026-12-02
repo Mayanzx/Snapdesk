@@ -69,9 +69,37 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(b2.launched, ["spotify.exe"])
         self.assertEqual(b2.placed[999][0], Rect(0, 0, 960, 1040))
 
+    def test_parse_urls(self):
+        self.assertEqual(
+            core.parse_urls("mail.google.com\n\n# comentário\nhttps://jira.x.com/a  http://b.com"),
+            ["https://mail.google.com", "https://jira.x.com/a", "http://b.com"],
+        )
+
+    def test_opens_links(self):
+        b = FakeBackend([FULLHD_A], [WindowInfo(1, "A", "a.exe", Rect(0, 0, 100, 100))])
+        layout = core.capture(b, "L")
+        layout.urls = ["https://mail.google.com", "https://jira.x.com"]
+        opened = []
+        core.apply(b, layout, open_url=opened.append, log=lambda _: None)
+        self.assertEqual(opened, layout.urls)
+
+    def test_browser_opened_by_link_is_reused(self):
+        b = FakeBackend([FULLHD_A], [WindowInfo(1, "Chrome", "chrome.exe", Rect(0, 0, 960, 1040))])
+        layout = core.capture(b, "L")
+        layout.urls = ["https://mail.google.com"]
+        b2 = FakeBackend([FULLHD_A], [])
+
+        def open_url(url):  # simula o navegador abrindo uma janela com o link
+            b2._windows.append(WindowInfo(50, "Gmail", "chrome.exe", Rect(5, 5, 10, 10)))
+
+        core.apply(b2, layout, open_url=open_url, url_wait=2, log=lambda _: None)
+        self.assertEqual(b2.launched, [])  # não abriu o Chrome de novo
+        self.assertEqual(b2.placed[50][0], Rect(0, 0, 960, 1040))
+
     def test_storage_roundtrip(self):
         b = FakeBackend([FULLHD_A], [WindowInfo(1, "A", "a.exe", Rect(0, 0, 100, 100))])
         layout = core.capture(b, "Jogos")
+        layout.urls = ["https://twitch.tv"]
         with tempfile.TemporaryDirectory() as d:
             store = LayoutStore(Path(d) / "layouts.json")
             store.save(layout)

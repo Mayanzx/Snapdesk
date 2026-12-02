@@ -68,6 +68,7 @@ class Layout:
     monitors: list[Monitor]
     windows: list[WindowEntry]
     created_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    urls: list[str] = field(default_factory=list)  # links abertos no navegador padrão
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -79,4 +80,4 @@ class Layout:
             for m in d["monitors"]
         ]
         windows = [WindowEntry(**w) for w in d["windows"]]
-        return Layout(d["name"], monitors, windows, d.get("created_at", ""))
+        return Layout(d["name"], monitors, windows, d.get("created_at", ""), list(d.get("urls", [])))

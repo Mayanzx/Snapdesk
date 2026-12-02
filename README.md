@@ -36,6 +36,15 @@ Funciona em sessões **X11** (GNOME, KDE, XFCE, Cinnamon...). No **Wayland**, o 
 2. Clique com o botão direito no ícone do Snapdesk perto do relógio (pode estar escondido na setinha `^`) e escolha **Salvar layout atual...**. Dê um nome, como "Trabalho" ou "Jogos".
 3. Quando quiser voltar para esse layout, clique no ícone e escolha o nome. O Snapdesk abre os apps que estiverem fechados e coloca cada janela no lugar.
 
+### Abrir links junto com o layout
+
+Cada layout pode abrir sites no seu navegador padrão (ex.: "Trabalho" abre o e-mail e o Jira). No menu, vá em
+**Links do navegador** > nome do layout, cole um link por linha e clique em **Salvar**. Pode escrever só
+`mail.google.com`, sem o `https://`.
+
+Quando você aplica o layout, os links abrem como abas. Se o navegador estava fechado, a janela que ele abrir vai
+para a posição salva. Salvar o layout de novo por cima mantém os links.
+
 Outras opções do menu: **Excluir layout**, **Abrir pasta dos layouts** e **Iniciar com o Windows** (ou **com o sistema** no Mac/Linux).
 
 Dica: no Windows, arraste o ícone da setinha `^` para a barra de tarefas para deixá-lo sempre visível.
@@ -56,6 +65,7 @@ pip install -r requirements.txt
 python -m snapdesk                     # abre o ícone na bandeja
 python -m snapdesk salvar "Trabalho"   # também funciona pelo terminal
 python -m snapdesk aplicar "Trabalho"
+python -m snapdesk links "Trabalho" mail.google.com jira.empresa.com   # define os links
 python -m snapdesk listar | monitores | janelas | excluir "Nome"
 python -m unittest discover -s tests -t .
 ```
