@@ -1,67 +1,80 @@
 # Snapdesk
 
-Salve a posição das suas janelas em vários monitores e restaure tudo com um clique.
+Salve a posição das suas janelas em vários monitores e restaure tudo com um clique, direto do ícone perto do relógio.
 
-> Funciona em Windows, macOS e Linux (X11), com ícone na bandeja.
+[![Baixar](https://img.shields.io/github/v/release/Mayanzx/Snapdesk?label=baixar&style=for-the-badge)](https://github.com/Mayanzx/Snapdesk/releases/latest)
+[![Testes](https://github.com/Mayanzx/Snapdesk/actions/workflows/tests.yml/badge.svg)](https://github.com/Mayanzx/Snapdesk/actions/workflows/tests.yml)
 
-## Requisitos
+## Instalação
 
-- Python 3.10+
-- `pip install -r requirements.txt` (instala só o que o seu sistema precisa)
+Baixe o arquivo do seu sistema na [página de downloads](https://github.com/Mayanzx/Snapdesk/releases/latest). Não precisa instalar Python nem rodar comandos.
 
-| Sistema | Situação |
-|---|---|
-| Windows 10/11 | Completo |
-| macOS | Precisa liberar o app em Ajustes do Sistema > Privacidade e Segurança > Acessibilidade |
-| Linux (X11) | Completo na maioria dos ambientes (GNOME, KDE, XFCE, Cinnamon...) |
-| Linux (Wayland) | Limitado: só move janelas de apps rodando via XWayland. Use a sessão "Xorg" na tela de login |
+### Windows 10/11
 
-No GNOME, o ícone na bandeja precisa da extensão "AppIndicator and KStatusNotifierItem Support".
+1. Baixe `Snapdesk-Setup-x.y.z.exe` e dê dois cliques.
+2. Se aparecer **"O Windows protegeu o computador"**, clique em **Mais informações** > **Executar assim mesmo**. Isso acontece porque o app ainda não tem assinatura digital paga.
+3. Siga o assistente. Não pede senha de administrador.
 
-## Uso pelo ícone na bandeja
+Para desinstalar: **Configurações > Aplicativos > Snapdesk > Desinstalar**.
 
-Dê dois cliques em `Snapdesk.pyw` no Windows, ou rode `python -m snapdesk` em qualquer sistema. Um ícone aparece perto do relógio
-(pode estar escondido na setinha `^`). Clique com o botão direito nele:
+### macOS
 
-- **Nome do layout**: aplica o layout com um clique.
-- **Salvar layout atual...**: pede um nome e salva como suas janelas estão agora.
-- **Excluir layout**, **Abrir pasta dos layouts**.
-- **Iniciar com o Windows** (ou **com o sistema** no Mac/Linux): liga/desliga abrir o app no login.
+1. Baixe o `.dmg`, abra e arraste o **Snapdesk** para **Aplicativos**.
+2. Na primeira vez, clique com o botão direito no app > **Abrir** (o app não é assinado pela Apple).
+3. Libere o Snapdesk em **Ajustes do Sistema > Privacidade e Segurança > Acessibilidade**. Sem isso ele não consegue mover janelas.
 
-## Uso pelo terminal
+### Linux
 
-Abra o terminal (PowerShell) dentro desta pasta e rode:
+1. Baixe o `.tar.gz` e extraia.
+2. Dentro da pasta, rode `./install.sh`. O Snapdesk aparece no menu de aplicativos.
 
-```powershell
-python -m snapdesk monitores          # mostra os monitores detectados
-python -m snapdesk janelas            # mostra as janelas que seriam salvas
-python -m snapdesk salvar "Trabalho"  # salva o layout atual
-python -m snapdesk aplicar "Trabalho" # restaura (abre os apps que estiverem fechados)
-python -m snapdesk listar
-python -m snapdesk excluir "Trabalho"
-```
+Funciona em sessões **X11** (GNOME, KDE, XFCE, Cinnamon...). No **Wayland**, o sistema bloqueia mover janelas de outros apps, então só funciona com apps rodando via XWayland. Para suporte completo, escolha a sessão "Xorg" na tela de login. No GNOME, o ícone precisa da extensão "AppIndicator and KStatusNotifierItem Support".
 
-Teste sugerido: arrume suas janelas, salve, bagunce tudo (e feche um ou dois apps), aplique.
+## Como usar
 
-Os layouts ficam em `%APPDATA%\Snapdesk\layouts.json` (Windows), `~/Library/Application Support/Snapdesk/` (macOS) ou `~/.config/snapdesk/` (Linux).
+1. Arrume suas janelas nos monitores do jeito que você gosta.
+2. Clique com o botão direito no ícone do Snapdesk perto do relógio (pode estar escondido na setinha `^`) e escolha **Salvar layout atual...**. Dê um nome, como "Trabalho" ou "Jogos".
+3. Quando quiser voltar para esse layout, clique no ícone e escolha o nome. O Snapdesk abre os apps que estiverem fechados e coloca cada janela no lugar.
 
-## Testes automáticos
+Outras opções do menu: **Excluir layout**, **Abrir pasta dos layouts** e **Iniciar com o Windows** (ou **com o sistema** no Mac/Linux).
 
-```powershell
-python -m unittest discover -s tests -t .
-```
+Dica: no Windows, arraste o ícone da setinha `^` para a barra de tarefas para deixá-lo sempre visível.
 
 ## Limitações conhecidas
 
-- Apps abertos como administrador não podem ser movidos (o Windows bloqueia), a menos que o Snapdesk também rode como administrador.
+- Apps abertos como administrador não podem ser movidos (o Windows bloqueia).
 - Apps da Microsoft Store (Calculadora, Configurações etc.) podem não reabrir sozinhos, mas são reposicionados se já estiverem abertos.
 - Se um monitor salvo não estiver conectado, as janelas dele vão para o monitor principal.
+- A posição é salva relativa ao monitor, então se a resolução mudar o layout se adapta.
 
-## Como funciona
+## Para desenvolvedores
+
+Requer Python 3.10+.
+
+```sh
+pip install -r requirements.txt
+python -m snapdesk                     # abre o ícone na bandeja
+python -m snapdesk salvar "Trabalho"   # também funciona pelo terminal
+python -m snapdesk aplicar "Trabalho"
+python -m snapdesk listar | monitores | janelas | excluir "Nome"
+python -m unittest discover -s tests -t .
+```
+
+Os layouts ficam em `%APPDATA%\Snapdesk\layouts.json` (Windows), `~/Library/Application Support/Snapdesk/` (macOS) ou `~/.config/snapdesk/` (Linux).
+
+### Estrutura
 
 - `snapdesk/core.py`: captura e aplicação do layout, sem depender do sistema.
-- `snapdesk/platforms/`: um adaptador por sistema: `windows.py` (API Win32 via `ctypes`), `macos.py` (API de Acessibilidade via pyobjc) e `linux.py` (X11/EWMH via python-xlib).
-- A posição de cada janela é salva **relativa ao monitor** (em porcentagem), então se a resolução mudar o layout se adapta.
+- `snapdesk/platforms/`: um adaptador por sistema: `windows.py` (API Win32 via `ctypes`), `macos.py` (Acessibilidade via pyobjc) e `linux.py` (X11/EWMH via python-xlib).
+- `snapdesk/tray.py`: ícone e menu na bandeja.
+- `installer/snapdesk.iss`: instalador do Windows (Inno Setup).
+
+### Publicar uma nova versão
+
+1. Mude o número em `snapdesk/__init__.py`.
+2. Na aba **Actions**, abra o workflow **Release**, clique em **Run workflow** e marque **publicar**.
+
+O GitHub gera o instalador do Windows, o `.dmg` do Mac e o pacote do Linux, e cria a Release.
 
 ## Licença
 
