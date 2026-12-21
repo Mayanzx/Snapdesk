@@ -39,3 +39,19 @@ jobs:
       - name: Backend do macOS importa
         if: runner.os == 'macOS'
         run: python -c "import snapdesk.platforms.macos"
+
+  atualizacao:
+    name: Atualização automática no Windows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: choco install innosetup -y --no-progress
+      - name: Instala a versão antiga e confere se ela se atualiza sozinha
+        run: python tests/e2e_atualizacao.py

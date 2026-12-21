@@ -60,8 +60,28 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Registry]
 ; Mesmo valor que a opção "Iniciar com o Windows" do menu usa
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Tasks: startup; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Tasks: startup; Check: not IsAutoUpdate; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "{#AppName}"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// O próprio Snapdesk roda o instalador com /SNAPDESKUPDATE=1 (ver snapdesk/updater.py).
+function IsAutoUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:SNAPDESKUPDATE|0}') = '1';
+end;
+
+// Reabre o app no fim, mesmo se a instalação falhar, para ele não sumir da bandeja.
+procedure DeinitializeSetup;
+var
+  Exe: String;
+  Code: Integer;
+begin
+  if not IsAutoUpdate then
+    Exit;
+  Exe := AddBackslash(ExpandConstant('{param:DIR}')) + '{#AppExe}';
+  if FileExists(Exe) then
+    Exec(Exe, '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;

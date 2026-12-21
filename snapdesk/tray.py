@@ -6,11 +6,13 @@ import os
 import subprocess
 import sys
 import threading
+import time
+import webbrowser
 from pathlib import Path
 
 import pystray
 
-from . import core
+from . import __version__, core, updater
 from .icon import make_icon
 from .platforms import get_backend
 from .storage import LayoutStore
@@ -178,6 +180,11 @@ class TrayApp:
         self.store = LayoutStore()
         self.backend = get_backend()
         self.busy = threading.Lock()
+        self.updates = updater.UpdateState()
+        self._update_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._running = 0  # ações do usuário em andamento (inclui janelinhas abertas)
+        self._closing = False
         self.icon = pystray.Icon("snapdesk", make_icon(), APP_NAME, menu=pystray.Menu(self._menu_items))
 
     def notify(self, msg: str) -> None:
@@ -187,7 +194,19 @@ class TrayApp:
             pass
 
     def _bg(self, fn, *args) -> None:
-        threading.Thread(target=fn, args=args, daemon=True).start()
+        with self._state_lock:
+            if self._closing:  # o app já vai reabrir na versão nova
+                return
+            self._running += 1
+
+        def run():
+            try:
+                fn(*args)
+            finally:
+                with self._state_lock:
+                    self._running -= 1
+
+        threading.Thread(target=run, daemon=True).start()
 
     def _action(self, fn, *args):
         # pystray conta os argumentos da função, então criamos uma sem argumentos.
@@ -254,6 +273,78 @@ class TrayApp:
         set_startup(not startup_enabled())
         self.icon.update_menu()
 
+    # Atualizações
+    def _update_loop(self) -> None:
+        updater.clean_downloads()
+        result = self.updates.take_result()
+        if result:
+            version, ok = result
+            self.notify(f"Snapdesk atualizado para a versão {version}." if ok else
+                        f"Não consegui instalar a versão {version}. Vou tentar de novo amanhã.")
+        while True:
+            if self.updates.auto:
+                try:
+                    self.update_now(manual=False)
+                except Exception:  # noqa: BLE001 - sem internet, por exemplo; tenta na próxima
+                    pass
+            time.sleep(updater.CHECK_EVERY)
+
+    def check_updates(self) -> None:
+        try:
+            self.update_now(manual=True)
+        except Exception as e:  # noqa: BLE001
+            self.notify(f"Atualização: {e}")
+
+    def update_now(self, manual: bool) -> None:
+        if not self._update_lock.acquire(blocking=False):
+            if manual:
+                self.notify("Já estou procurando atualizações.")
+            return
+        try:
+            update = updater.check()
+            if not update:
+                if manual:
+                    self.notify(f"Você já tem a versão mais recente ({__version__}).")
+                return
+            if not updater.can_install():
+                if manual:
+                    webbrowser.open(updater.RELEASES_PAGE)
+                elif self.updates.first_notice(update.version):
+                    self.notify(f"A versão {update.version} está disponível. "
+                                "Clique em \"Procurar atualizações\" no menu para baixar.")
+                return
+            if not manual and not self.updates.should_try(update.version):
+                return
+            if manual:
+                self.notify(f"Baixando a versão {update.version}...")
+            installer = updater.download(update)
+            # A verificação manual conta como uma ação em andamento (ela mesma).
+            self._close_when_idle(1 if manual else 0)
+            try:
+                self.updates.record_attempt(update.version)
+                release_instance_lock()  # o instalador não roda enquanto o app parecer aberto
+                updater.start_installer(installer)
+            except Exception:
+                already_running()  # retoma a trava, já que o app continua aberto
+                self._closing = False
+                raise
+            self.icon.stop()
+        finally:
+            self._update_lock.release()
+
+    def _close_when_idle(self, own_actions: int) -> None:
+        """Espera o usuário terminar o que está fazendo antes de fechar o app."""
+        while True:
+            with self._state_lock:
+                if self._running <= own_actions:
+                    self._closing = True
+                    return
+            time.sleep(1)
+
+    def toggle_auto_update(self) -> None:
+        self.updates.auto = not self.updates.auto
+        self.icon.update_menu()
+
     # Menu (montado de novo toda vez que é aberto)
     def _menu_items(self):
         names = self.store.names()
@@ -274,11 +365,24 @@ class TrayApp:
         yield pystray.MenuItem("Abrir pasta dos layouts", lambda: self.open_folder())
         yield pystray.MenuItem("Iniciar com o Windows" if sys.platform == "win32" else "Iniciar com o sistema",
                                lambda: self.toggle_startup(), checked=lambda _it: startup_enabled())
+        if FROZEN:  # rodando pelo código-fonte, quem atualiza é o git
+            yield pystray.MenuItem("Atualizar automaticamente" if sys.platform == "win32"
+                                   else "Avisar sobre versões novas",
+                                   lambda: self.toggle_auto_update(), checked=lambda _it: self.updates.auto)
+            yield pystray.MenuItem(f"Procurar atualizações (versão {__version__})",
+                                   lambda: self._bg(self.check_updates))
         yield pystray.Menu.SEPARATOR
         yield pystray.MenuItem("Sair", lambda: self.icon.stop())
 
-    def run(self) -> None:
-        self.icon.run()
+    def run(self, warning: str | None = None) -> None:
+        def setup(icon):
+            icon.visible = True
+            if warning:
+                self.notify(warning)
+            if FROZEN:
+                threading.Thread(target=self._update_loop, daemon=True).start()
+
+        self.icon.run(setup=setup)
 
 
 def show_error(msg: str) -> None:
@@ -316,6 +420,14 @@ def already_running() -> bool:
         return True
 
 
+def release_instance_lock() -> None:
+    global _instance_lock
+    if sys.platform == "win32" and _instance_lock:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(_instance_lock))
+        _instance_lock = None
+
+
 def main() -> None:
     if already_running():
         show_error("O Snapdesk já está aberto. Procure o ícone perto do relógio.")
@@ -325,10 +437,8 @@ def main() -> None:
     except Exception as e:  # noqa: BLE001 - mostra o motivo em vez de fechar em silêncio
         show_error(str(e))
         return
+    warning = None
     if sys.platform.startswith("linux"):
         from .platforms.linux import session_warning
         warning = session_warning()
-        if warning:
-            app.icon.run(setup=lambda icon: (setattr(icon, "visible", True), app.notify(warning)))
-            return
-    app.run()
+    app.run(warning)
