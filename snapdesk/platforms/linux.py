@@ -26,6 +26,8 @@ def session_warning() -> str | None:
 
 
 class LinuxX11Backend(Backend):
+    can_pin = True
+
     def __init__(self) -> None:
         if not os.environ.get("DISPLAY"):
             raise RuntimeError("Nenhum servidor X11 encontrado (variável DISPLAY vazia). " + (session_warning() or ""))
@@ -119,7 +121,8 @@ class LinuxX11Backend(Backend):
                     state = "maximized"
                 else:
                     state = "normal"
-                result.append(WindowInfo(int(wid), str(title), exe, rect, state))
+                result.append(WindowInfo(int(wid), str(title), exe, rect, state,
+                                         self.atom("_NET_WM_STATE_ABOVE") in states))
             except error.XError:
                 continue  # janela fechou no meio da leitura
         return result
@@ -156,6 +159,17 @@ class LinuxX11Backend(Backend):
         elif state == "minimized":
             self._client_msg(win, "WM_CHANGE_STATE", [3])  # IconicState
         self.d.flush()
+
+    def set_pinned(self, handle: int, pinned: bool) -> None:
+        above = self.atom("_NET_WM_STATE_ABOVE")
+        if above not in (self._prop(self.root, "_NET_SUPPORTED", Xatom.ATOM) or []):
+            raise OSError("O gerenciador de janelas não permite fixar janelas por cima.")
+        win = self.d.create_resource_object("window", handle)
+        self._client_msg(win, "_NET_WM_STATE", [1 if pinned else 0, above, 0, 1])
+        if pinned and self.atom("_NET_WM_STATE_HIDDEN") in self._states(win):
+            self._client_msg(win, "_NET_ACTIVE_WINDOW", [1, X.CurrentTime, 0])
+        self.d.sync()
+        time.sleep(0.05)  # dá tempo de o gerenciador de janelas atualizar o estado que o menu vai ler
 
     def launch(self, exe: str) -> None:
         subprocess.Popen([exe], start_new_session=True,

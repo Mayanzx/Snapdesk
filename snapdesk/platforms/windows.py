@@ -25,6 +25,7 @@ except (AttributeError, OSError):
 # Constantes Win32
 GW_OWNER = 4
 GWL_EXSTYLE = -20
+WS_EX_TOPMOST = 0x00000008
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 DWMWA_CLOAKED = 14
@@ -33,6 +34,10 @@ MONITORINFOF_PRIMARY = 1
 SW_MAXIMIZE = 3
 SW_MINIMIZE = 6
 SW_RESTORE = 9
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 SWP_NOOWNERZORDER = 0x0200
@@ -118,6 +123,8 @@ def _title(hwnd) -> str:
 
 
 class WindowsBackend(Backend):
+    can_pin = True
+
     def monitors(self) -> list[Monitor]:
         result: list[Monitor] = []
 
@@ -170,7 +177,7 @@ class WindowsBackend(Backend):
                 n = wp.rcNormalPosition
                 rect = Rect(n.left + dx, n.top + dy, n.right + dx, n.bottom + dy)
 
-            result.append(WindowInfo(int(hwnd), title, exe, rect, state))
+            result.append(WindowInfo(int(hwnd), title, exe, rect, state, bool(ex & WS_EX_TOPMOST)))
             return True
 
         user32.EnumWindows(WndEnumProc(cb), 0)
@@ -189,6 +196,14 @@ class WindowsBackend(Backend):
             user32.ShowWindow(hwnd, SW_MAXIMIZE)
         elif state == "minimized":
             user32.ShowWindow(hwnd, SW_MINIMIZE)
+
+    def set_pinned(self, handle: int, pinned: bool) -> None:
+        hwnd = wintypes.HWND(handle)
+        if not user32.SetWindowPos(hwnd, HWND_TOPMOST if pinned else HWND_NOTOPMOST, 0, 0, 0, 0,
+                                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if pinned and user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
 
     def launch(self, exe: str) -> None:
         DETACHED_PROCESS = 0x00000008

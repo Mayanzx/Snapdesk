@@ -36,6 +36,7 @@ jobs:
           python -m snapdesk janelas
           python -m snapdesk salvar CI
           python -m snapdesk aplicar CI
+          python -m unittest tests.test_pin -v
       - name: Backend do macOS importa
         if: runner.os == 'macOS'
         run: python -c "import snapdesk.platforms.macos"
