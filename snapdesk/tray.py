@@ -309,12 +309,13 @@ class TrayApp:
             self.notify(f"Snapdesk atualizado para a versão {version}." if ok else
                         f"Não consegui instalar a versão {version}. Vou tentar de novo amanhã.")
         while True:
+            wait = updater.CHECK_EVERY
             if self.updates.auto:
                 try:
                     self.update_now(manual=False)
-                except Exception:  # noqa: BLE001 - sem internet, por exemplo; tenta na próxima
-                    pass
-            time.sleep(updater.CHECK_EVERY)
+                except Exception:  # noqa: BLE001 - sem internet, por exemplo
+                    wait = updater.RETRY_CHECK
+            time.sleep(wait)
 
     def check_updates(self) -> None:
         try:

@@ -6,7 +6,6 @@ repositório e instala o app: não rode na sua máquina.
 """
 
 import functools
-import hashlib
 import http.server
 import json
 import os
@@ -55,20 +54,25 @@ def pids() -> list[str]:
 def main() -> None:
     src = ROOT / "snapdesk" / "updater.py"
     text = src.read_text("utf-8")
-    text = re.sub(r'(?m)^API_URL = .*$', f'API_URL = "{BASE}latest.json"', text)
+    text = re.sub(r'(?m)^MANIFEST_URL = .*$', f'MANIFEST_URL = "{BASE}latest.json"', text)
     text = re.sub(r'(?m)^DOWNLOAD_PREFIX = .*$', f'DOWNLOAD_PREFIX = "{BASE}"', text)
     src.write_text(text, "utf-8")
     subprocess.run([sys.executable, "-m", "snapdesk.icon", "build/icons"], cwd=ROOT, check=True)
     old, new = build(OLD), build(NEW)
 
-    (ROOT / "dist" / "latest.json").write_text(json.dumps({"tag_name": f"v{NEW}", "assets": [{
-        "name": new.name, "browser_download_url": BASE + new.name,
-        "digest": "sha256:" + hashlib.sha256(new.read_bytes()).hexdigest()}]}))
+    # Mesmo gerador usado na Release de verdade, só com os endereços trocados.
+    old_copy = old.rename(ROOT / old.name)
+    subprocess.run([sys.executable, "packaging/manifest.py", NEW, "dist"], cwd=ROOT, check=True)
+    manifest = ROOT / "dist" / "latest.json"
+    data = json.loads(manifest.read_text("utf-8"))
+    for asset in data["assets"]:
+        asset["browser_download_url"] = BASE + asset["name"]
+    manifest.write_text(json.dumps(data), "utf-8")
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(ROOT / "dist"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 8765), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    subprocess.run([str(old), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/TASKS=startup"], check=True)
+    subprocess.run([str(old_copy), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/TASKS=startup"], check=True)
     assert reg(UNINSTALL, "DisplayVersion") == OLD and reg(RUN_KEY, "Snapdesk")
     # O usuário desligou "Iniciar com o Windows" depois de instalar: a atualização não pode religar.
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:

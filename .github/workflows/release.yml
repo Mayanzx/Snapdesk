@@ -98,6 +98,8 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - name: latest.json (consultado pelo app para se atualizar)
+        run: python3 packaging/manifest.py "$VERSION" out
       - uses: softprops/action-gh-release@v2
         with:
           files: out/*
