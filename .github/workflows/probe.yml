@@ -1,0 +1,17 @@
+name: probe
+on: {push: {branches: [claude/project-thread-f3wb47]}}
+jobs:
+  p:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env: {PYTHONUTF8: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install comtypes
+      - run: choco install brave opera opera-gx vivaldi -y --no-progress --ignore-checksums
+        continue-on-error: true
+      - run: python probe/probe.py
+      - uses: actions/upload-artifact@v4
+        with: {name: shots, path: "shot-*.png"}
