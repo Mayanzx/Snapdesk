@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,11 +23,16 @@ from pathlib import Path
 from . import __version__
 from .storage import config_dir
 
+# Arquivo gerado por packaging/manifest.py e publicado junto com cada Release. Vem do
+# endereço de downloads, que não tem o limite de 60 consultas por hora (por IP) da API.
+MANIFEST_URL = "https://github.com/Mayanzx/Snapdesk/releases/latest/download/latest.json"
+# Reserva para uma Release que não tenha o latest.json; o formato é o mesmo.
 API_URL = "https://api.github.com/repos/Mayanzx/Snapdesk/releases/latest"
 DOWNLOAD_PREFIX = "https://github.com/Mayanzx/Snapdesk/releases/download/"
 RELEASES_PAGE = "https://github.com/Mayanzx/Snapdesk/releases/latest"
 
 CHECK_EVERY = 6 * 3600  # segundos entre verificações
+RETRY_CHECK = 30 * 60  # se a verificação falhar (sem internet, por exemplo)
 RETRY_AFTER = 24 * 3600  # se a instalação falhar, espera antes de tentar a mesma versão
 
 
@@ -89,12 +95,22 @@ def _open(url: str, timeout: float):
     return urllib.request.urlopen(req, timeout=timeout, context=ctx)
 
 
+def _get_json(url: str) -> dict:
+    with _open(url, 20) as r:
+        return json.load(r)
+
+
 def check() -> Update | None:
     try:
-        with _open(API_URL, 20) as r:
-            return pick_update(json.load(r))
+        try:
+            release = _get_json(MANIFEST_URL)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            release = _get_json(API_URL)
+        return pick_update(release)
     except (OSError, ValueError) as e:
-        raise UpdateError(f"não consegui consultar as versões: {e}") from e
+        raise UpdateError(f"não consegui consultar as versões agora. Tente de novo mais tarde. ({e})") from e
 
 
 def download(update: Update) -> Path:
