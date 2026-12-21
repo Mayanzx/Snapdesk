@@ -49,6 +49,17 @@ Outras opções do menu: **Excluir layout**, **Abrir pasta dos layouts** e **Ini
 
 Dica: no Windows, arraste o ícone da setinha `^` para a barra de tarefas para deixá-lo sempre visível.
 
+### Atualizações
+
+No Windows, o Snapdesk se atualiza sozinho: ele procura versões novas ao abrir e a cada 6 horas, instala em segundo
+plano e reabre em seguida, mantendo seus layouts. Se você estiver usando o Snapdesk, ele espera você terminar. Para
+desligar, desmarque **Atualizar automaticamente** no menu. **Procurar atualizações** verifica na hora.
+
+No macOS e no Linux ele avisa quando há versão nova, e a instalação é manual. O mesmo vale no Windows se o Snapdesk
+foi instalado para todos os usuários, porque aí a atualização precisa de senha de administrador.
+
+A atualização automática existe a partir da versão 0.3.0. Quem tem uma versão anterior precisa instalar a 0.3.0 à mão.
+
 ## Limitações conhecidas
 
 - Apps abertos como administrador não podem ser movidos (o Windows bloqueia).
@@ -77,6 +88,7 @@ Os layouts ficam em `%APPDATA%\Snapdesk\layouts.json` (Windows), `~/Library/Appl
 - `snapdesk/core.py`: captura e aplicação do layout, sem depender do sistema.
 - `snapdesk/platforms/`: um adaptador por sistema: `windows.py` (API Win32 via `ctypes`), `macos.py` (Acessibilidade via pyobjc) e `linux.py` (X11/EWMH via python-xlib).
 - `snapdesk/tray.py`: ícone e menu na bandeja.
+- `snapdesk/updater.py`: procura, baixa e instala versões novas.
 - `installer/snapdesk.iss`: instalador do Windows (Inno Setup).
 
 ### Publicar uma nova versão
@@ -84,7 +96,7 @@ Os layouts ficam em `%APPDATA%\Snapdesk\layouts.json` (Windows), `~/Library/Appl
 1. Mude o número em `snapdesk/__init__.py`.
 2. Na aba **Actions**, abra o workflow **Release**, clique em **Run workflow** e marque **publicar**.
 
-O GitHub gera o instalador do Windows, o `.dmg` do Mac e o pacote do Linux, e cria a Release.
+O GitHub gera o instalador do Windows, o `.dmg` do Mac e o pacote do Linux, e cria a Release. Os apps instalados no Windows recebem a versão nova em até 6 horas.
 
 ## Licença
 
