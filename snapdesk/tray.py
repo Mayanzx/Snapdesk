@@ -253,13 +253,16 @@ class TrayApp:
             return
         if name in self.store.names() and not confirm("Salvar layout", f"Já existe '{name}'. Substituir?"):
             return
+        if self.backend.can_read_tabs:
+            self.notify("Salvando... As abas do navegador vão passar rapidinho na tela.")
         layout = core.capture(self.backend, name)
         old = self.store.get(name)
         if old:
             layout.urls = old.urls  # mantém os links ao salvar por cima
         self.store.save(layout)
         self.icon.update_menu()
-        self.notify(f"'{name}' salvo com {len(layout.windows)} janelas.")
+        tabs = sum(len(w.tabs) for w in layout.windows)
+        self.notify(f"'{name}' salvo com {len(layout.windows)} janelas" + (f" e {tabs} aba(s)." if tabs else "."))
 
     def edit_links(self, name: str) -> None:
         layout = self.store.get(name)

@@ -56,3 +56,30 @@ jobs:
       - run: choco install innosetup -y --no-progress
       - name: Instala a versão antiga e confere se ela se atualiza sozinha
         run: python tests/e2e_atualizacao.py
+
+  abas:
+    name: Abas no ${{ matrix.navegador }}
+    strategy:
+      fail-fast: false
+      matrix:
+        navegador: [chrome, edge, firefox, brave, opera]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - name: Instala o navegador
+        if: matrix.navegador == 'brave' || matrix.navegador == 'opera'
+        run: choco install ${{ matrix.navegador }} -y --no-progress --ignore-checksums
+      - name: Salva e reabre as abas
+        run: python tests/e2e_abas.py ${{ matrix.navegador }}
+      - name: O mesmo com o app empacotado
+        if: matrix.navegador == 'chrome'
+        run: |
+          pyinstaller --noconfirm --console --onedir --name e2e_abas --paths . tests/e2e_abas.py
+          dist/e2e_abas/e2e_abas.exe chrome

@@ -82,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "salvar":
         layout = core.capture(backend, args.nome)
         store.save(layout)
-        print(f"Layout '{args.nome}' salvo com {len(layout.windows)} janelas em {len(layout.monitors)} monitores.")
+        print(f"Layout '{args.nome}' salvo com {len(layout.windows)} janelas "
+              f"({sum(len(w.tabs) for w in layout.windows)} abas) em {len(layout.monitors)} monitores.")
     elif args.cmd == "aplicar":
         layout = store.get(args.nome)
         if not layout:
