@@ -119,8 +119,12 @@ def main() -> int:
     start = time.monotonic()
     saved = layout()
     check("salva as abas de cada janela", tabs(saved) == want, f"{tabs(saved)} em {time.monotonic() - start:.1f}s")
-    time.sleep(0.5)
-    check("volta para a aba que estava aberta", sorted(w.title for w in windows()) == titles)
+    for _ in range(10):  # numa máquina ocupada, o título demora a acompanhar a troca de aba
+        time.sleep(0.5)
+        after = sorted(w.title for w in windows())
+        if after == titles:
+            break
+    check("volta para a aba que estava aberta", after == titles, f"{titles} -> {after}")
 
     backend.place(windows()[0].handle, places[0], "minimized")
     time.sleep(1)
