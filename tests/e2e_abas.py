@@ -6,6 +6,7 @@ Fecha o navegador à força várias vezes: não rode na sua máquina.
 
 import http.server
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -93,8 +94,9 @@ def main() -> int:
         return url.rstrip("/")
 
     def tabs(saved):
-        # O Opera recém-instalado abre uma página de boas-vindas dele junto.
-        return sorted(sorted(clean(t) for t in w.tabs if "opera.com" not in t) for w in saved.windows)
+        # Navegador recém-instalado ou atualizado abre páginas dele ("Novidades"), que não contam.
+        return sorted(sorted(clean(t) for t in w.tabs if not re.search(r"opera\.com|microsoft\.com", t))
+                      for w in saved.windows)
 
     kill()
     skip_first_run(name, exe)
@@ -144,11 +146,8 @@ def main() -> int:
         core.apply(backend, saved, log=log.append)
         time.sleep(3)
         back = layout()
-        check(f"reabre com as abas depois de {how}, sem repetir", tabs(back) == want, f"{tabs(back)} {log} {[w.title for w in back.windows]}")
-        for w in windows():
-            if not backend.browser_tabs(w):  # TEMP
-                ui = browsers._Automation(); r = ui.root(w.handle)
-                print("FALHOU? vazia", [t.CurrentName for t in ui.tabs(r)], repr(ui.value(ui.address_bar(r))), ui.documents(r, True))
+        check(f"reabre com as abas depois de {how}, sem repetir", [t for t in tabs(back) if t] == want, f"{tabs(back)} {log} {[w.title for w in back.windows]}")
+        check("fecha a janela inicial vazia", not any(backend.is_blank_browser(w) for w in windows()))
         near = all(any(set(map(clean, s.tabs)) <= set(map(clean, b.tabs)) and abs(b.x - s.x) + abs(b.y - s.y) + abs(b.w - s.w) < 0.03
                        for b in back.windows) for s in saved.windows)
         check("cada janela volta para o lugar", near, [(w.tabs[:1], w.x, w.y, w.w) for w in back.windows])

@@ -77,6 +77,8 @@ def pick_url(address: str, document: str) -> str | None:
 
 def guess_url(address: str, document: str) -> str | None:
     """Melhor palpite quando a página não informa o endereço (ex.: PDF ou página com erro)."""
+    if not address.strip():  # nova aba: a página inicial do Edge tem um endereço, mas não interessa
+        return None
     if re.match(r"(https?|file)://", document):
         return document
     if "://" in address:

@@ -178,6 +178,7 @@ class BrowserRulesTests(unittest.TestCase):
         self.assertEqual(browsers.guess_url("x.com/a.pdf", "chrome-extension://abc/index.html"), "https://x.com/a.pdf")
         self.assertEqual(browsers.guess_url("localhost:3000/a", ""), "http://localhost:3000/a")
         self.assertIsNone(browsers.guess_url("como fazer bolo", ""))
+        self.assertIsNone(browsers.guess_url("", "https://ntp.msn.com/edge/ntp"))
 
     def test_private_windows(self):
         for name in ("Example - Google Chrome (Incognito)", "Example - Google Chrome (Anônima)",
