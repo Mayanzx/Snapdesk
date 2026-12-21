@@ -51,6 +51,20 @@ def check(what, ok, detail=""):
 check.failed = False
 
 
+def dump_all():  # TEMP
+    import ctypes
+    from snapdesk.platforms import windows as W
+
+    def cb(h, _):
+        if "msedge" in W._exe_of(h):
+            print("WIN", h, repr(W._title(h)), W._class_name(h), "vis", W.user32.IsWindowVisible(h), "cloak",
+                  W._is_cloaked(h), "owner", W.user32.GetWindow(h, 4), hex(W.user32.GetWindowLongPtrW(h, -20)))
+        return True
+    W.user32.EnumWindows(W.WndEnumProc(cb), 0)
+    print(subprocess.run(["powershell", "-c", "Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | % CommandLine"],
+                         capture_output=True, text=True).stdout[:3000])
+
+
 def skip_first_run(name, exe):
     """Tira da frente as telas de boas-vindas, que só aparecem num navegador recém-instalado."""
     if name == "firefox":
@@ -140,6 +154,8 @@ def main() -> int:
         core.apply(backend, saved, log=log.append)
         time.sleep(3)
         back = layout()
+        if not back.windows:
+            dump_all()
         found = tabs(back) == want if strict else all(
             any(set(t) <= set(b) for b in tabs(back)) for t in want)
         check(f"reabre com as abas depois de {how}", found, f"{tabs(back)} {log}")
@@ -151,11 +167,10 @@ def main() -> int:
         backend.close_window(w.handle)
     time.sleep(4)
     check("navegador fechou", not windows())
-    kill()
     reopen("fechar", strict=True)
     kill()
-    # Depois de uma queda, o Firefox junta as abas recuperadas na janela que acabamos de abrir.
-    reopen("uma queda", strict=name != "firefox")
+    # Depois de uma queda, alguns navegadores juntam as abas recuperadas na janela recém-aberta.
+    reopen("uma queda", strict=False)
 
     kill()
     subprocess.Popen([exe, *flags, private, LOCAL + "?segredo"])

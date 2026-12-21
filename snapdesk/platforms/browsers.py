@@ -177,12 +177,14 @@ def _read_tabs(ui: _Automation, handle: int, firefox: bool) -> list[str]:
     selections = [ui.selection(t) for t in tabs]
     active = next((s for s in selections if s and s.CurrentIsSelected), None)
     urls: list[str] = []
+    previous = ui.value(bar)
     try:
         for sel in selections:
             if sel is None:
                 continue
             try:
-                url = _tab_url(ui, root, bar, sel, firefox)
+                url = _tab_url(ui, root, bar, sel, previous, firefox)
+                previous = ui.value(bar)
             except Exception:  # noqa: BLE001 - aba fechada no meio da leitura
                 continue
             if _restorable(url):
@@ -196,20 +198,23 @@ def _read_tabs(ui: _Automation, handle: int, firefox: bool) -> list[str]:
     return urls
 
 
-def _tab_url(ui: _Automation, root, bar, sel, firefox: bool) -> str | None:
-    if not sel.CurrentIsSelected:
+def _tab_url(ui: _Automation, root, bar, sel, previous: str, firefox: bool) -> str | None:
+    """Troca para a aba e lê o endereço dela. previous é o que a barra mostrava antes da troca."""
+    switched = not sel.CurrentIsSelected
+    if switched:
         sel.Select()
-        if firefox:  # a barra de endereço demora um pouco para trocar
-            time.sleep(0.15)
-    deadline = time.monotonic() + 1.5
+    start = time.monotonic()
     while True:
         time.sleep(0.05)
         address, documents = ui.value(bar), ui.documents(root, firefox)
         if sel.CurrentIsSelected:
             url = next((u for u in (pick_url(address, d) for d in documents) if u), None)
-            if url:
+            # A barra pode demorar a trocar. Se ela ainda mostra o endereço da aba anterior, espera um
+            # pouco antes de aceitar que as duas abas têm mesmo o mesmo endereço.
+            stale = switched and address == previous and time.monotonic() - start < 0.8
+            if url and not stale:
                 return url
-        if time.monotonic() > deadline:
+        if time.monotonic() - start > 1.5:
             # No Firefox não dá para saber de qual aba é cada página, então vale só a barra.
             return guess_url(address, "" if firefox else documents[0])
 
