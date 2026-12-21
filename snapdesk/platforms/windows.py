@@ -231,6 +231,9 @@ class WindowsBackend(Backend):
     def open_browser(self, exe: str, urls: list[str]) -> None:
         self._start([exe, *browsers.new_window_args(exe, urls)])
 
+    def is_blank_browser(self, window: WindowInfo) -> bool:
+        return browsers.is_browser(window.exe) and browsers.is_blank(window.handle)
+
     def close_window(self, handle: int) -> None:
         user32.PostMessageW(wintypes.HWND(handle), WM_CLOSE, 0, 0)
 

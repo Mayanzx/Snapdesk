@@ -149,16 +149,14 @@ def main() -> int:
     want = sorted([sorted(WORK), sorted([*FUN, extra])])
     check("abre a aba que falta na janela certa", tabs(layout()) == want, tabs(layout()))
 
-    def reopen(how, strict):
+    def reopen(how):
         log = []
         core.apply(backend, saved, log=log.append)
         time.sleep(3)
         back = layout()
         if not back.windows:
             dump_all()
-        found = tabs(back) == want if strict else all(
-            any(set(t) <= set(b) for b in tabs(back)) for t in want)
-        check(f"reabre com as abas depois de {how}", found, f"{tabs(back)} {log}")
+        check(f"reabre com as abas depois de {how}, sem repetir", tabs(back) == want, f"{tabs(back)} {log}")
         near = all(any(set(map(clean, s.tabs)) <= set(map(clean, b.tabs)) and abs(b.x - s.x) + abs(b.y - s.y) + abs(b.w - s.w) < 0.03
                        for b in back.windows) for s in saved.windows)
         check("cada janela volta para o lugar", near, [(w.tabs[:1], w.x, w.y, w.w) for w in back.windows])
@@ -166,11 +164,11 @@ def main() -> int:
     for w in windows():
         backend.close_window(w.handle)
     time.sleep(4)
-    check("navegador fechou", not windows())
-    reopen("fechar", strict=True)
+    if windows():  # alguns perguntam antes de fechar várias abas
+        kill()
+    reopen("fechar")
     kill()
-    # Depois de uma queda, alguns navegadores juntam as abas recuperadas na janela recém-aberta.
-    reopen("uma queda", strict=False)
+    reopen("uma queda")
 
     kill()
     subprocess.Popen([exe, *flags, private, LOCAL + "?segredo"])

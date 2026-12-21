@@ -38,11 +38,9 @@ Funciona em sessões **X11** (GNOME, KDE, XFCE, Cinnamon...). No **Wayland**, o 
 
 ### Abas do navegador
 
-No Windows, ao salvar um layout o Snapdesk guarda também as abas abertas em cada janela do Chrome, Edge, Firefox,
-Brave e Opera. Ao aplicar, ele
-abre cada janela com as abas dela e coloca no lugar. Se a janela já estiver aberta com pelo menos metade das abas, ele
-aproveita essa janela e abre só as que faltam. Suas outras abas
-não são fechadas. Se o próprio navegador restaurar uma cópia idêntica da janela ao iniciar, só a cópia é fechada.
+No Windows, ao salvar um layout o Snapdesk guarda também as abas abertas em cada janela do Chrome, Edge, Firefox, Brave
+e Opera. Ao aplicar, ele abre cada janela com as abas dela e coloca no lugar. Se a janela já estiver aberta com pelo menos
+metade das abas, ele aproveita essa janela e abre só as que faltam. Suas outras abas não são fechadas.
 
 Para ler os endereços, o Snapdesk passa rapidamente por todas as abas e volta para a que estava aberta. Por isso as abas
 piscam na tela por alguns segundos ao salvar e ao aplicar.

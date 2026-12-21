@@ -162,12 +162,29 @@ def read_tabs(handle: int, exe: str) -> list[str]:
     return _read_tabs(_Automation(), handle, _name(exe) in FIREFOX)
 
 
-def _read_tabs(ui: _Automation, handle: int, firefox: bool) -> list[str]:
+def is_blank(handle: int) -> bool:
+    import comtypes
+
+    comtypes.CoInitialize()
+    ui = _Automation()
     root = ui.root(handle)
+    if len(_wait_tabs(ui, root)) != 1:
+        return False
+    bar = ui.address_bar(root)
+    return bool(bar) and not ui.value(bar).strip()
+
+
+def _wait_tabs(ui: _Automation, root) -> list:
     # O navegador só monta essas informações quando alguém pede, então a primeira leitura pode vir vazia.
     deadline = time.monotonic() + 3.0
     while not (tabs := ui.tabs(root)) and time.monotonic() < deadline:
         time.sleep(0.2)
+    return tabs
+
+
+def _read_tabs(ui: _Automation, handle: int, firefox: bool) -> list[str]:
+    root = ui.root(handle)
+    tabs = _wait_tabs(ui, root)
     if not tabs or is_private(root.CurrentName or "", ui.accessible_name(root), ui.profile_button(root)):
         return []
     bar = ui.address_bar(root)

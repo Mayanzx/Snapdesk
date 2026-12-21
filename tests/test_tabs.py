@@ -27,13 +27,21 @@ class FakeBrowser(FakeBackend):
     def browser_tabs(self, window):
         return self.tabs.get(window.handle, [])
 
+    def _open(self, exe, tabs):
+        handle = self.next = getattr(self, "next", 100) + 1
+        self.tabs[handle] = list(tabs)
+        self._windows.append(WindowInfo(handle, "Aba", exe, Rect(5, 5, 50, 50)))
+
+    def launch(self, exe):
+        for tabs in self.restores or [[]]:  # sem sessão para restaurar, abre a página inicial
+            self._open(exe, tabs)
+
+    def is_blank_browser(self, window):
+        return self.tabs[window.handle] == []
+
     def open_browser(self, exe, urls):
         self.opened.append(list(urls))
-        for tabs in [*self.restores, urls]:
-            handle = 100 + len(self.tabs)
-            self.tabs[handle] = list(tabs)
-            self._windows.append(WindowInfo(handle, "Aba", exe, Rect(5, 5, 50, 50)))
-        self.restores = []
+        self._open(exe, urls)
 
     def close_window(self, handle):
         del self.tabs[handle]
@@ -85,7 +93,6 @@ class TabTests(unittest.TestCase):
         self.assertEqual(sorted(b.tabs.values()), sorted([WORK, FUN]))
         for handle, tabs in b.tabs.items():
             self.assertEqual(b.placed[handle][0], LEFT if tabs == WORK else RIGHT)
-        self.assertEqual(b.launched, [])
 
     def test_applying_again_does_not_duplicate(self):
         # Janelas trocadas de lugar; os endereços podem variar em "www." e na barra final.
@@ -118,14 +125,14 @@ class TabTests(unittest.TestCase):
         b = FakeBrowser()
         b.restores = [WORK, FUN, ["https://banco.com/"]]
         apply(b, saved())
-        self.assertEqual(b.opened, [WORK])
+        self.assertEqual(b.opened, [])
         self.assertEqual(sorted(b.tabs.values()), sorted([WORK, FUN, ["https://banco.com/"]]))
 
-    def test_restored_window_with_extra_tabs_is_never_closed(self):
+    def test_blank_window_stays_if_nothing_else_opened(self):
         b = FakeBrowser()
-        b.restores = [[*WORK, "https://banco.com/"]]
+        b.open_browser = mock.Mock(side_effect=OSError("sem acesso"))
         apply(b, saved())
-        self.assertIn([*WORK, "https://banco.com/"], b.tabs.values())
+        self.assertEqual(list(b.tabs.values()), [[]])
 
     def test_do_not_open_when_asked_not_to(self):
         b = FakeBrowser()

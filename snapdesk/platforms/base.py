@@ -35,6 +35,10 @@ class Backend(ABC):
         """Abre uma janela nova do navegador com os links."""
         raise NotImplementedError
 
+    def is_blank_browser(self, window: WindowInfo) -> bool:
+        """A janela tem só uma aba, e ela é a página inicial vazia do navegador?"""
+        return False
+
     def close_window(self, handle: int) -> None:
         """Pede para a janela fechar, como o botão X."""
         raise NotImplementedError

@@ -189,27 +189,53 @@ def _browser_windows(backend: Backend, entries: list[WindowEntry], launch: bool,
                     log(f"  não consegui abrir {len(missing)} aba(s): {e}")
             yield entry, win.handle, False
 
+    def same_exe(exe: str) -> list[WindowInfo]:
+        return [w for w in backend.windows() if _norm(w.exe) == _norm(exe)]
+
     # Reaproveitar primeiro evita duplicar janelas quando o layout é aplicado duas vezes.
     waiting = list(entries)
     yield from reuse(waiting)
-    while waiting and launch:
-        entry = waiting.pop(0)
-        open_now = [w for w in backend.windows() if _norm(w.exe) == _norm(entry.exe)]
+    if not launch:
+        return
+
+    # Navegador fechado: abre sem nenhum link antes, porque ele pode restaurar sozinho as janelas da
+    # última vez. Mandar os links junto misturaria tudo e deixaria abas repetidas.
+    blank: list[WindowInfo] = []
+    for exe in {_norm(e.exe): e.exe for e in waiting}.values():
+        if same_exe(exe):
+            continue
+        try:
+            backend.launch(exe)
+        except OSError:
+            continue  # o erro aparece logo abaixo, ao abrir os links
+        blank += [w for w in _wait_new_windows(backend, exe, set(), timeout) if _is_blank(backend, w)]
+        known.update({w.handle: [] for w in blank})
+    yield from reuse(waiting)
+
+    opened: set[str] = set()
+    for entry in waiting:
+        before = {w.handle for w in same_exe(entry.exe)}
         try:
             backend.open_browser(entry.exe, entry.tabs)
         except Exception as e:  # noqa: BLE001
             log(f"  não consegui abrir {entry.exe}: {e}")
             continue
         log(f"  abrindo: {entry.exe}")
-        new = _wait_new_windows(backend, entry.exe, {w.handle for w in open_now}, timeout)
-        if not new:
-            continue
-        if len(new) > 1:
-            new = _drop_duplicate(backend, entry, new, known)
-        taken.add(new[0].handle)
-        yield entry, new[0].handle, True
-        # Um navegador que estava fechado pode reabrir sozinho as janelas da última vez.
-        yield from reuse(waiting)
+        new = _wait_new_windows(backend, entry.exe, before, timeout)
+        if new:
+            opened.add(_norm(entry.exe))
+            yield entry, new[0].handle, True
+    # A janela vazia que o navegador mostrou ao iniciar não serve mais, a não ser que já esteja em uso.
+    for w in blank:
+        if _norm(w.exe) in opened and _is_blank(backend, w):
+            backend.close_window(w.handle)
+
+
+def _is_blank(backend: Backend, window: WindowInfo) -> bool:
+    try:
+        return backend.is_blank_browser(window)
+    except Exception:  # noqa: BLE001 - na dúvida, a janela fica
+        return False
 
 
 def _wait_new_windows(backend: Backend, exe: str, before: set[int], timeout: float) -> list[WindowInfo]:
@@ -225,23 +251,6 @@ def _wait_new_windows(backend: Backend, exe: str, before: set[int], timeout: flo
             changed = time.monotonic()
         new = now
         if new and time.monotonic() - changed >= settle:
-            break
-    return new
-
-
-def _drop_duplicate(backend: Backend, entry: WindowEntry, new: list[WindowInfo],
-                    known: dict[int, list[str]]) -> list[WindowInfo]:
-    """Põe a janela da entrada em primeiro. Se o navegador restaurou outra igual, fecha a repetida."""
-    for w in new:
-        known[w.handle] = _read_tabs(backend, w)
-    new = sorted(new, key=lambda w: -_shared_tabs(entry.tabs, known[w.handle]))
-    keep = {_url_key(u) for u in known[new[0].handle]}
-    for w in new[1:]:
-        tabs = {_url_key(u) for u in known[w.handle]}
-        # Só fecha se as abas forem exatamente as mesmas, para nunca perder nada.
-        if tabs and tabs == keep and len(known[w.handle]) == len(entry.tabs):
-            backend.close_window(w.handle)
-            known[w.handle] = []
             break
     return new
 
