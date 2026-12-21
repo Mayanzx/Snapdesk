@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import winreg
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -51,20 +52,6 @@ def check(what, ok, detail=""):
 check.failed = False
 
 
-def dump_all():  # TEMP
-    import ctypes
-    from snapdesk.platforms import windows as W
-
-    def cb(h, _):
-        if "msedge" in W._exe_of(h):
-            print("WIN", h, repr(W._title(h)), W._class_name(h), "vis", W.user32.IsWindowVisible(h), "cloak",
-                  W._is_cloaked(h), "owner", W.user32.GetWindow(h, 4), hex(W.user32.GetWindowLongPtrW(h, -20)))
-        return True
-    W.user32.EnumWindows(W.WndEnumProc(cb), 0)
-    print(subprocess.run(["powershell", "-c", "Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | % CommandLine"],
-                         capture_output=True, text=True).stdout[:3000])
-
-
 def skip_first_run(name, exe):
     """Tira da frente as telas de boas-vindas, que só aparecem num navegador recém-instalado."""
     if name == "firefox":
@@ -72,6 +59,9 @@ def skip_first_run(name, exe):
         policies.parent.mkdir(exist_ok=True)
         policies.write_text('{"policies": {"SkipTermsOfUse": true, "OverrideFirstRunPage": "", '
                             '"DontCheckDefaultBrowser": true, "DisableTelemetry": true}}')
+    if name == "edge":
+        with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, r"Software\Policies\Microsoft\Edge") as key:
+            winreg.SetValueEx(key, "HideFirstRunExperience", 0, winreg.REG_DWORD, 1)
     if name == "chrome":
         first_run = Path(os.environ["LOCALAPPDATA"], "Google", "Chrome", "User Data", "First Run")
         first_run.parent.mkdir(parents=True, exist_ok=True)
@@ -154,9 +144,11 @@ def main() -> int:
         core.apply(backend, saved, log=log.append)
         time.sleep(3)
         back = layout()
-        if not back.windows:
-            dump_all()
-        check(f"reabre com as abas depois de {how}, sem repetir", tabs(back) == want, f"{tabs(back)} {log}")
+        check(f"reabre com as abas depois de {how}, sem repetir", tabs(back) == want, f"{tabs(back)} {log} {[w.title for w in back.windows]}")
+        for w in windows():
+            if not backend.browser_tabs(w):  # TEMP
+                ui = browsers._Automation(); r = ui.root(w.handle)
+                print("FALHOU? vazia", [t.CurrentName for t in ui.tabs(r)], repr(ui.value(ui.address_bar(r))), ui.documents(r, True))
         near = all(any(set(map(clean, s.tabs)) <= set(map(clean, b.tabs)) and abs(b.x - s.x) + abs(b.y - s.y) + abs(b.w - s.w) < 0.03
                        for b in back.windows) for s in saved.windows)
         check("cada janela volta para o lugar", near, [(w.tabs[:1], w.x, w.y, w.w) for w in back.windows])
