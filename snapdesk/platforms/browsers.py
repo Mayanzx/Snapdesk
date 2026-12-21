@@ -34,17 +34,31 @@ def is_browser(exe: str) -> bool:
     return _name(exe) in CHROMIUM | FIREFOX
 
 
-def new_window_args(exe: str, urls: list[str]) -> tuple[list[str], list[str]]:
-    """Argumentos para abrir uma janela nova e os links que precisam ser abertos depois."""
+def new_window_args(exe: str, urls: list[str]) -> list[str]:
+    """Argumentos para abrir uma janela nova com os links."""
     if _name(exe) in FIREFOX:
-        return ["-new-window", urls[0]], urls[1:]
-    return ["--new-window", *urls], []
+        # Com dois links ou mais, o Firefox já abre uma janela nova; com um só, abriria uma aba.
+        return ["-new-window", *urls] if len(urls) == 1 else list(urls)
+    return ["--new-window", *urls]
 
 
-def is_private(window_name: str, profile_button: str = "") -> bool:
-    # O começo do título é o nome da página, que não conta.
-    end = re.split(r" [-–—] ", window_name)[1:][-1:]
-    return "[InPrivate]" in window_name or bool(PRIVATE.search(" ".join([*end, profile_button])))
+def new_tab_args(exe: str, urls: list[str]) -> list[list[str]]:
+    """Argumentos de cada chamada para abrir os links como abas na última janela usada."""
+    if _name(exe) in FIREFOX:
+        return [["-new-tab", u] for u in urls]
+    return [list(urls)]
+
+
+def is_private(title: str, accessible_name: str = "", profile_button: str = "") -> bool:
+    """O título é o que aparece na barra de tarefas; o nome acessível é o que o leitor de tela fala."""
+    if "[InPrivate]" in title:
+        return True
+    # O começo é o nome da página, que não conta.
+    ends = [re.split(r" [-–—] ", name)[1:][-1:] for name in (title, accessible_name)]
+    # Em qualquer idioma: "Página - Opera" tem o nome acessível "Página - Opera (Privada)".
+    if accessible_name != title and ends[1] and re.search(r"\([^()]+\)$", ends[1][0]):
+        return True
+    return bool(PRIVATE.search(" ".join([*ends[0], *ends[1], profile_button])))
 
 
 def _key(url: str) -> str:
@@ -126,9 +140,17 @@ class _Automation:
                 return elem.CurrentName or ""
         return ""
 
-    def document(self, root) -> str:
-        return self.value(root.FindFirst(
-            SCOPE_DESCENDANTS, self.uia.CreatePropertyCondition(UIA_CONTROL_TYPE, UIA_DOCUMENT)))
+    def accessible_name(self, root) -> str:
+        elem = root.FindFirst(SCOPE_DESCENDANTS, self.uia.CreatePropertyCondition(UIA_CLASS_NAME, "RootView"))
+        return (elem.CurrentName or "") if elem else ""
+
+    def documents(self, root, every: bool) -> list[str]:
+        """Endereços das páginas. No Firefox, as abas de trás também aparecem (every)."""
+        cond = self.uia.CreatePropertyCondition(UIA_CONTROL_TYPE, UIA_DOCUMENT)
+        if not every:
+            return [self.value(root.FindFirst(SCOPE_DESCENDANTS, cond))]
+        found = root.FindAll(SCOPE_DESCENDANTS, cond)
+        return [self.value(found.GetElement(i)) for i in range(found.Length)]
 
 
 def read_tabs(handle: int, exe: str) -> list[str]:
@@ -137,16 +159,16 @@ def read_tabs(handle: int, exe: str) -> list[str]:
     # Cada thread precisa iniciar o COM. Não chamamos CoUninitialize: soltar um objeto depois dele
     # derruba o app, e o Windows já limpa tudo quando a thread termina.
     comtypes.CoInitialize()
-    return _read_tabs(_Automation(), handle)
+    return _read_tabs(_Automation(), handle, _name(exe) in FIREFOX)
 
 
-def _read_tabs(ui: _Automation, handle: int) -> list[str]:
+def _read_tabs(ui: _Automation, handle: int, firefox: bool) -> list[str]:
     root = ui.root(handle)
     # O navegador só monta essas informações quando alguém pede, então a primeira leitura pode vir vazia.
     deadline = time.monotonic() + 3.0
     while not (tabs := ui.tabs(root)) and time.monotonic() < deadline:
         time.sleep(0.2)
-    if not tabs or is_private(root.CurrentName or "", ui.profile_button(root)):
+    if not tabs or is_private(root.CurrentName or "", ui.accessible_name(root), ui.profile_button(root)):
         return []
     bar = ui.address_bar(root)
     if not bar:
@@ -160,7 +182,7 @@ def _read_tabs(ui: _Automation, handle: int) -> list[str]:
             if sel is None:
                 continue
             try:
-                url = _tab_url(ui, root, bar, sel)
+                url = _tab_url(ui, root, bar, sel, firefox)
             except Exception:  # noqa: BLE001 - aba fechada no meio da leitura
                 continue
             if _restorable(url):
@@ -174,19 +196,22 @@ def _read_tabs(ui: _Automation, handle: int) -> list[str]:
     return urls
 
 
-def _tab_url(ui: _Automation, root, bar, sel) -> str | None:
+def _tab_url(ui: _Automation, root, bar, sel, firefox: bool) -> str | None:
     if not sel.CurrentIsSelected:
         sel.Select()
+        if firefox:  # a barra de endereço demora um pouco para trocar
+            time.sleep(0.15)
     deadline = time.monotonic() + 1.5
     while True:
         time.sleep(0.05)
-        address, document = ui.value(bar), ui.document(root)
+        address, documents = ui.value(bar), ui.documents(root, firefox)
         if sel.CurrentIsSelected:
-            url = pick_url(address, document)
+            url = next((u for u in (pick_url(address, d) for d in documents) if u), None)
             if url:
                 return url
         if time.monotonic() > deadline:
-            return guess_url(address, document)
+            # No Firefox não dá para saber de qual aba é cada página, então vale só a barra.
+            return guess_url(address, "" if firefox else documents[0])
 
 
 def focus(handle: int) -> None:

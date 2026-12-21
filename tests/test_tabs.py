@@ -1,6 +1,7 @@
 """Abas do navegador dentro do layout, com um navegador falso."""
 
 import unittest
+from unittest import mock
 
 from snapdesk import core
 from snapdesk.model import Layout, Rect, WindowInfo
@@ -16,11 +17,10 @@ FUN = ["https://www.youtube.com/", "https://twitch.tv/"]
 class FakeBrowser(FakeBackend):
     can_read_tabs = True
 
-    def __init__(self, windows=(), one_by_one=False):
+    def __init__(self, windows=()):
         """windows: lista de (handle, exe, rect, abas)."""
         super().__init__([FULLHD_A], [WindowInfo(h, "Aba", exe, rect) for h, exe, rect, _ in windows])
         self.tabs = {h: list(tabs) for h, _, _, tabs in windows}
-        self.one_by_one = one_by_one
         self.opened = []
         self.restores = []  # janelas que o navegador reabre sozinho ao iniciar
 
@@ -29,12 +29,15 @@ class FakeBrowser(FakeBackend):
 
     def open_browser(self, exe, urls):
         self.opened.append(list(urls))
-        for tabs in [*self.restores, urls[:1] if self.one_by_one else urls]:
+        for tabs in [*self.restores, urls]:
             handle = 100 + len(self.tabs)
             self.tabs[handle] = list(tabs)
             self._windows.append(WindowInfo(handle, "Aba", exe, Rect(5, 5, 50, 50)))
         self.restores = []
-        return urls[1:] if self.one_by_one else []
+
+    def close_window(self, handle):
+        del self.tabs[handle]
+        self._windows = [w for w in self._windows if w.handle != handle]
 
     def add_tabs(self, handle, exe, urls):
         self.tabs[handle] += urls
@@ -47,9 +50,21 @@ def saved(exe=CHROME):
     return core.capture(FakeBrowser([(1, exe, LEFT, WORK), (2, exe, RIGHT, FUN)]), "L")
 
 
+class FakeTime:
+    """Relógio que só anda quando alguém espera, para os testes não demorarem."""
+    now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
 def apply(backend, layout, **kw):
     log = []
-    core.apply(backend, layout, timeout=2, log=log.append, **kw)
+    with mock.patch.object(core, "time", FakeTime()):
+        core.apply(backend, layout, timeout=5, log=log.append, **kw)
     return log
 
 
@@ -65,13 +80,12 @@ class TabTests(unittest.TestCase):
         self.assertEqual([w.tabs for w in Layout.from_dict(d).windows], [[], []])
 
     def test_closed_browser_reopens_each_window_with_its_tabs(self):
-        for one_by_one in (False, True):
-            b = FakeBrowser(one_by_one=one_by_one)
-            apply(b, saved())
-            self.assertEqual(sorted(b.tabs.values()), sorted([WORK, FUN]))
-            for handle, tabs in b.tabs.items():
-                self.assertEqual(b.placed[handle][0], LEFT if tabs == WORK else RIGHT)
-            self.assertEqual(b.launched, [])
+        b = FakeBrowser()
+        apply(b, saved())
+        self.assertEqual(sorted(b.tabs.values()), sorted([WORK, FUN]))
+        for handle, tabs in b.tabs.items():
+            self.assertEqual(b.placed[handle][0], LEFT if tabs == WORK else RIGHT)
+        self.assertEqual(b.launched, [])
 
     def test_applying_again_does_not_duplicate(self):
         # Janelas trocadas de lugar; os endereços podem variar em "www." e na barra final.
@@ -99,6 +113,19 @@ class TabTests(unittest.TestCase):
         apply(b, saved())
         placed = {h: b.tabs[h] for h in b.placed}
         self.assertEqual(sorted(placed.values()), sorted([WORK, FUN]))
+
+    def test_browser_that_restores_the_same_windows(self):
+        b = FakeBrowser()
+        b.restores = [WORK, FUN, ["https://banco.com/"]]
+        apply(b, saved())
+        self.assertEqual(b.opened, [WORK])
+        self.assertEqual(sorted(b.tabs.values()), sorted([WORK, FUN, ["https://banco.com/"]]))
+
+    def test_restored_window_with_extra_tabs_is_never_closed(self):
+        b = FakeBrowser()
+        b.restores = [[*WORK, "https://banco.com/"]]
+        apply(b, saved())
+        self.assertIn([*WORK, "https://banco.com/"], b.tabs.values())
 
     def test_do_not_open_when_asked_not_to(self):
         b = FakeBrowser()
@@ -149,13 +176,15 @@ class BrowserRulesTests(unittest.TestCase):
         for name in ("Example - Google Chrome (Incognito)", "Example - Google Chrome (Anônima)",
                      "Example - [InPrivate] - Microsoft Edge", "Exemplo — Mozilla Firefox (Navegação privativa)"):
             self.assertTrue(browsers.is_private(name), name)
-        self.assertTrue(browsers.is_private("Example - Google Chrome", "Anônima"))
-        self.assertTrue(browsers.is_private("Example Domain - Brave", "You're Private"))
-        self.assertFalse(browsers.is_private("Fotos - Private jets - Google Chrome", "Geovane"))
+        self.assertTrue(browsers.is_private("Example - Google Chrome", "", "Anônima"))
+        self.assertTrue(browsers.is_private("Example - Opera", "Example - Opera (Particular)"))
+        self.assertTrue(browsers.is_private("Example Domain - Brave", "", "You're Private"))
+        self.assertFalse(browsers.is_private("Fotos - Private (jets) - Google Chrome", "Fotos - Private (jets) - Google Chrome", "Ana"))
 
-    def test_firefox_opens_first_link_then_the_rest(self):
-        self.assertEqual(browsers.new_window_args(FIREFOX, WORK), (["-new-window", WORK[0]], WORK[1:]))
-        self.assertEqual(browsers.new_window_args(CHROME, WORK), (["--new-window", *WORK], []))
+    def test_new_window_args(self):
+        self.assertEqual(browsers.new_window_args(FIREFOX, WORK), WORK)
+        self.assertEqual(browsers.new_window_args(FIREFOX, WORK[:1]), ["-new-window", WORK[0]])
+        self.assertEqual(browsers.new_window_args(CHROME, WORK), ["--new-window", *WORK])
 
 
 if __name__ == "__main__":

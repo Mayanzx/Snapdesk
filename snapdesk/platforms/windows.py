@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import subprocess
+import time
 from ctypes import wintypes
 
 from ..model import Monitor, Rect, WindowInfo
@@ -32,6 +33,7 @@ WS_EX_NOACTIVATE = 0x08000000
 DWMWA_CLOAKED = 14
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 MONITORINFOF_PRIMARY = 1
+WM_CLOSE = 0x0010
 SW_MAXIMIZE = 3
 SW_SHOWNOACTIVATE = 4
 SW_MINIMIZE = 6
@@ -226,15 +228,18 @@ class WindowsBackend(Backend):
             wp.showCmd = SW_SHOWMINNOACTIVE
             user32.SetWindowPlacement(hwnd, ctypes.byref(wp))
 
-    def open_browser(self, exe: str, urls: list[str]) -> list[str]:
-        args, rest = browsers.new_window_args(exe, urls)
-        self._start([exe, *args])
-        return rest
+    def open_browser(self, exe: str, urls: list[str]) -> None:
+        self._start([exe, *browsers.new_window_args(exe, urls)])
+
+    def close_window(self, handle: int) -> None:
+        user32.PostMessageW(wintypes.HWND(handle), WM_CLOSE, 0, 0)
 
     def add_tabs(self, handle: int, exe: str, urls: list[str]) -> None:
         # O navegador abre os links na última janela usada, então trazemos esta para a frente.
         browsers.focus(handle)
-        self._start([exe, *urls])
+        for args in browsers.new_tab_args(exe, urls):
+            self._start([exe, *args])
+            time.sleep(0.3)  # mantém a ordem das abas
 
     def launch(self, exe: str) -> None:
         self._start([exe])

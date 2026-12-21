@@ -51,15 +51,17 @@ def check(what, ok, detail=""):
 check.failed = False
 
 
-def dump(ws):  # TEMP
-    ui = browsers._Automation()
-    for w in ws:
-        r = ui.root(w.handle)
-        f = r.FindAll(4, ui.uia.CreateTrueCondition())
-        print("DUMP", w.title, repr(r.CurrentName))
-        for i in range(min(f.Length, 90)):
-            e = f.GetElement(i)
-            print("   ", e.CurrentControlType, e.CurrentClassName, repr((e.CurrentName or "")[:50]), e.CurrentAutomationId)
+def skip_first_run(name, exe):
+    """Tira da frente as telas de boas-vindas, que só aparecem num navegador recém-instalado."""
+    if name == "firefox":
+        policies = Path(exe).parent / "distribution" / "policies.json"
+        policies.parent.mkdir(exist_ok=True)
+        policies.write_text('{"policies": {"SkipTermsOfUse": true, "OverrideFirstRunPage": "", '
+                            '"DontCheckDefaultBrowser": true, "DisableTelemetry": true}}')
+    if name == "chrome":
+        first_run = Path(os.environ["LOCALAPPDATA"], "Google", "Chrome", "User Data", "First Run")
+        first_run.parent.mkdir(parents=True, exist_ok=True)
+        first_run.touch()
 
 
 def main() -> int:
@@ -84,24 +86,22 @@ def main() -> int:
         time.sleep(3)
 
     def tabs(saved):
-        return sorted(sorted(w.tabs) for w in saved.windows)
+        # O Opera recém-instalado abre uma página de boas-vindas dele junto.
+        return sorted(sorted(t for t in w.tabs if "opera.com" not in t) for w in saved.windows)
 
     kill()
+    skip_first_run(name, exe)
     want = sorted([sorted(WORK), sorted(FUN)])
     flags = [] if name == "firefox" else ["--no-first-run", "--no-default-browser-check"]
     for urls in (WORK, FUN):
         before = {w.handle for w in windows()}
-        args, rest = browsers.new_window_args(exe, urls)
-        subprocess.Popen([exe, *flags, *args])
+        subprocess.Popen([exe, *flags, *browsers.new_window_args(exe, urls)])
         for _ in range(60):
             time.sleep(0.5)
-            if new := [w for w in windows() if w.handle not in before]:
+            if any(w.handle not in before for w in windows()):
                 break
         time.sleep(4)
-        if rest:
-            backend.add_tabs(new[0].handle, exe, rest)
-            time.sleep(4)
-    places = [Rect(20, 20, 620, 620), Rect(300, 100, 1000, 700)]
+    places = [Rect(20, 20, 820, 620), Rect(200, 100, 1000, 700)]
     for w, r in zip(windows(), places):
         backend.place(w.handle, r, "normal")
     time.sleep(1)
@@ -123,14 +123,22 @@ def main() -> int:
     core.apply(backend, saved, log=log.append)
     check("reaplicar não duplica janelas", len(windows()) == 2, log)
 
+    # Uma aba a menos na janela aberta: deve voltar nela, e não na outra.
+    extra = LOCAL + "?nova"
+    entry = next(w for w in saved.windows if set(FUN) <= set(w.tabs))
+    entry.tabs.append(extra)
+    core.apply(backend, saved, log=log.append)
+    time.sleep(3)
+    want = sorted([sorted(WORK), sorted([*FUN, extra])])
+    check("abre a aba que falta na janela certa", tabs(layout()) == want, tabs(layout()))
+
     kill()
     log = []
     core.apply(backend, saved, log=log.append)
     time.sleep(3)
     back = layout()
-    missing = [t for t in want if t not in tabs(back)]
-    check("reabre o navegador com as abas", not missing, f"{tabs(back)} {log}")
-    near = all(any(sorted(b.tabs) == sorted(s.tabs) and abs(b.x - s.x) + abs(b.y - s.y) + abs(b.w - s.w) < 0.03
+    check("reabre o navegador com as abas, sem janelas repetidas", tabs(back) == want, f"{tabs(back)} {log}")
+    near = all(any(set(s.tabs) <= set(b.tabs) and abs(b.x - s.x) + abs(b.y - s.y) + abs(b.w - s.w) < 0.03
                    for b in back.windows) for s in saved.windows)
     check("cada janela volta para o lugar", near, [(w.tabs[:1], w.x, w.y, w.w) for w in back.windows])
 
@@ -138,7 +146,6 @@ def main() -> int:
     subprocess.Popen([exe, *flags, private, LOCAL + "?segredo"])
     time.sleep(10)
     secret = layout()
-    dump(windows())  # TEMP
     check("janela anônima não tem as abas salvas", bool(secret.windows) and not any(
         "segredo" in t for w in secret.windows for t in w.tabs), [(w.title, w.tabs) for w in secret.windows])
     kill()

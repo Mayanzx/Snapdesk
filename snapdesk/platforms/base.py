@@ -31,8 +31,12 @@ class Backend(ABC):
         """Links das abas abertas na janela, em ordem. Vazio se não for um navegador ou for anônima."""
         return []
 
-    def open_browser(self, exe: str, urls: list[str]) -> list[str]:
-        """Abre uma janela nova do navegador com os links. Devolve os que ainda faltam abrir nela."""
+    def open_browser(self, exe: str, urls: list[str]) -> None:
+        """Abre uma janela nova do navegador com os links."""
+        raise NotImplementedError
+
+    def close_window(self, handle: int) -> None:
+        """Pede para a janela fechar, como o botão X."""
         raise NotImplementedError
 
     def add_tabs(self, handle: int, exe: str, urls: list[str]) -> None:

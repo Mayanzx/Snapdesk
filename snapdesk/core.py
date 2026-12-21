@@ -170,63 +170,80 @@ def _browser_windows(backend: Backend, entries: list[WindowEntry], launch: bool,
                 top = (score, w)
         return top
 
-    # Primeiro reaproveita o que já está aberto, para aplicar duas vezes não duplicar janelas.
-    # As parecidas são escolhidas antes de abrir qualquer coisa, da mais parecida para a menos.
-    waiting = list(entries)
-    while waiting:
-        windows = backend.windows()
-        scored = [(best(e, windows), i) for i, e in enumerate(waiting)]
-        (score, win), i = max(scored, key=lambda s: (s[0][0], -s[1]))
-        if win is None or score < 0.5:
-            break
-        entry = waiting.pop(i)
-        taken.add(win.handle)
-        have = {_url_key(u) for u in known[win.handle]}
-        missing = [u for u in entry.tabs if _url_key(u) not in have]
-        if missing and launch:
-            try:
-                backend.add_tabs(win.handle, entry.exe, missing)
-            except Exception as e:  # noqa: BLE001
-                log(f"  não consegui abrir {len(missing)} aba(s): {e}")
-        yield entry, win.handle, False
+    def reuse(waiting: list[WindowEntry]) -> Iterator[tuple[WindowEntry, int, bool]]:
+        """Aproveita as janelas abertas, da mais parecida para a menos, e abre as abas que faltam."""
+        while waiting:
+            windows = backend.windows()
+            (score, win), i = max(((best(e, windows), i) for i, e in enumerate(waiting)),
+                                  key=lambda s: (s[0][0], -s[1]))
+            if win is None or score < 0.5:
+                return
+            entry = waiting.pop(i)
+            taken.add(win.handle)
+            have = {_url_key(u) for u in known[win.handle]}
+            missing = [u for u in entry.tabs if _url_key(u) not in have]
+            if missing and launch:
+                try:
+                    backend.add_tabs(win.handle, entry.exe, missing)
+                except Exception as e:  # noqa: BLE001
+                    log(f"  não consegui abrir {len(missing)} aba(s): {e}")
+            yield entry, win.handle, False
 
-    if not launch:
-        return
-    for entry in waiting:
-        before = {w.handle for w in backend.windows()}
+    # Reaproveitar primeiro evita duplicar janelas quando o layout é aplicado duas vezes.
+    waiting = list(entries)
+    yield from reuse(waiting)
+    while waiting and launch:
+        entry = waiting.pop(0)
+        open_now = [w for w in backend.windows() if _norm(w.exe) == _norm(entry.exe)]
         try:
-            rest = backend.open_browser(entry.exe, entry.tabs)
+            backend.open_browser(entry.exe, entry.tabs)
         except Exception as e:  # noqa: BLE001
             log(f"  não consegui abrir {entry.exe}: {e}")
             continue
         log(f"  abrindo: {entry.exe}")
-        win = _wait_new_window(backend, entry, before, timeout)
-        if not win:
-            continue
-        taken.add(win.handle)
-        if rest:
-            try:
-                backend.add_tabs(win.handle, entry.exe, rest)
-            except Exception as e:  # noqa: BLE001
-                log(f"  não consegui abrir {len(rest)} aba(s): {e}")
-        yield entry, win.handle, True
-
-
-def _wait_new_window(backend: Backend, entry: WindowEntry, before: set[int], timeout: float) -> WindowInfo | None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        time.sleep(0.5)
-        new = [w for w in backend.windows() if w.handle not in before and _norm(w.exe) == _norm(entry.exe)]
+        new = _wait_new_windows(backend, entry.exe, {w.handle for w in open_now}, timeout)
         if not new:
             continue
-        # Um navegador que estava fechado pode reabrir também as janelas da última vez.
-        time.sleep(1.0)
-        new = [w for w in backend.windows() if w.handle not in before and _norm(w.exe) == _norm(entry.exe)]
         if len(new) > 1:
-            new.sort(key=lambda w: -_shared_tabs(entry.tabs, _read_tabs(backend, w)))
-        if new:
-            return new[0]
-    return None
+            new = _drop_duplicate(backend, entry, new, known)
+        taken.add(new[0].handle)
+        yield entry, new[0].handle, True
+        # Um navegador que estava fechado pode reabrir sozinho as janelas da última vez.
+        yield from reuse(waiting)
+
+
+def _wait_new_windows(backend: Backend, exe: str, before: set[int], timeout: float) -> list[WindowInfo]:
+    """Espera as janelas novas do navegador aparecerem e pararem de chegar."""
+    deadline = time.monotonic() + timeout
+    new: list[WindowInfo] = []
+    settle = 1.0 if before else 2.0  # abrindo do zero, ele pode restaurar outras janelas
+    changed = time.monotonic()
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        now = [w for w in backend.windows() if w.handle not in before and _norm(w.exe) == _norm(exe)]
+        if {w.handle for w in now} != {w.handle for w in new}:
+            changed = time.monotonic()
+        new = now
+        if new and time.monotonic() - changed >= settle:
+            break
+    return new
+
+
+def _drop_duplicate(backend: Backend, entry: WindowEntry, new: list[WindowInfo],
+                    known: dict[int, list[str]]) -> list[WindowInfo]:
+    """Põe a janela da entrada em primeiro. Se o navegador restaurou outra igual, fecha a repetida."""
+    for w in new:
+        known[w.handle] = _read_tabs(backend, w)
+    new = sorted(new, key=lambda w: -_shared_tabs(entry.tabs, known[w.handle]))
+    keep = {_url_key(u) for u in known[new[0].handle]}
+    for w in new[1:]:
+        tabs = {_url_key(u) for u in known[w.handle]}
+        # Só fecha se as abas forem exatamente as mesmas, para nunca perder nada.
+        if tabs and tabs == keep and len(known[w.handle]) == len(entry.tabs):
+            backend.close_window(w.handle)
+            known[w.handle] = []
+            break
+    return new
 
 
 def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
