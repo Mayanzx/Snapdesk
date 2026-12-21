@@ -14,6 +14,7 @@ import pystray
 
 from . import __version__, core, updater
 from .icon import make_icon
+from .model import WindowInfo
 from .platforms import get_backend
 from .storage import LayoutStore
 
@@ -175,6 +176,21 @@ X-GNOME-Autostart-enabled=true
 
 # --- App da bandeja ---------------------------------------------------------
 
+class TrayIcon(pystray.Icon):
+    def _on_notify(self, wparam, lparam):
+        # No Windows, o pystray só remonta o menu depois de um clique num item. Remontamos ao abrir
+        # para a lista de janelas estar sempre em dia.
+        if lparam == 0x0205:  # WM_RBUTTONUP
+            self.update_menu()
+        return super()._on_notify(wparam, lparam)
+
+
+def window_label(title: str) -> str:
+    label = title if len(title) <= 60 else title[:59] + "…"
+    # No menu do Windows, um "&" sozinho some e sublinha a letra seguinte.
+    return label.replace("&", "&&") if sys.platform == "win32" else label
+
+
 class TrayApp:
     def __init__(self) -> None:
         self.store = LayoutStore()
@@ -185,7 +201,7 @@ class TrayApp:
         self._state_lock = threading.Lock()
         self._running = 0  # ações do usuário em andamento (inclui janelinhas abertas)
         self._closing = False
-        self.icon = pystray.Icon("snapdesk", make_icon(), APP_NAME, menu=pystray.Menu(self._menu_items))
+        self.icon = TrayIcon("snapdesk", make_icon(), APP_NAME, menu=pystray.Menu(self._menu_items))
 
     def notify(self, msg: str) -> None:
         try:
@@ -260,6 +276,17 @@ class TrayApp:
         if confirm("Excluir layout", f"Excluir o layout '{name}'?"):
             self.store.delete(name)
             self.icon.update_menu()
+
+    def toggle_pin(self, window: WindowInfo) -> None:
+        pinned = not window.pinned
+        try:
+            self.backend.set_pinned(window.handle, pinned)
+        except Exception:  # noqa: BLE001 - janela já fechada ou app rodando como administrador
+            self.notify(f"Não consegui {'fixar' if pinned else 'soltar'} '{window.title[:60]}'. "
+                        "A janela pode ter sido fechada ou o app pode estar aberto como administrador.")
+            return
+        self.icon.update_menu()
+        self.notify(f"'{window.title[:60]}' " + ("fixada por cima." if pinned else "não está mais fixada."))
 
     def open_folder(self) -> None:
         folder = self.store.path.parent
@@ -345,7 +372,21 @@ class TrayApp:
         self.updates.auto = not self.updates.auto
         self.icon.update_menu()
 
-    # Menu (montado de novo toda vez que é aberto)
+    def _pin_items(self):
+        try:
+            windows = self.backend.windows()
+        except Exception:  # noqa: BLE001 - o resto do menu precisa continuar funcionando
+            windows = []
+        for w in sorted(windows, key=lambda w: (not w.pinned, w.title.lower())):
+            yield pystray.MenuItem(window_label(w.title), self._action(self.toggle_pin, w),
+                                   checked=lambda _it, pinned=w.pinned: pinned)
+        if not windows:
+            yield pystray.MenuItem("Nenhuma janela aberta", None, enabled=False)
+        if sys.platform != "win32":  # no Linux o menu só é remontado depois de um clique num item
+            yield pystray.Menu.SEPARATOR
+            yield pystray.MenuItem("Atualizar lista", lambda: None)
+
+    # Menu (no Windows, montado de novo toda vez que é aberto)
     def _menu_items(self):
         names = self.store.names()
         if names:
@@ -362,6 +403,8 @@ class TrayApp:
             yield pystray.MenuItem("Excluir layout", pystray.Menu(*[
                 pystray.MenuItem(n, self._action(self.delete_layout, n)) for n in names
             ]))
+        if self.backend.can_pin:
+            yield pystray.MenuItem("Fixar janela por cima", pystray.Menu(*self._pin_items()))
         yield pystray.MenuItem("Abrir pasta dos layouts", lambda: self.open_folder())
         yield pystray.MenuItem("Iniciar com o Windows" if sys.platform == "win32" else "Iniciar com o sistema",
                                lambda: self.toggle_startup(), checked=lambda _it: startup_enabled())

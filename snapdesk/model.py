@@ -45,6 +45,7 @@ class WindowInfo:
     exe: str              # caminho completo do executável
     rect: Rect
     state: str = "normal"  # normal | maximized | minimized
+    pinned: bool = False   # sempre por cima das demais
 
 
 @dataclass

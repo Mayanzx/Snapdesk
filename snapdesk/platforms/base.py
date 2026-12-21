@@ -8,6 +8,8 @@ from ..model import Monitor, Rect, WindowInfo
 
 
 class Backend(ABC):
+    can_pin = False  # o sistema permite fixar janelas de outros apps por cima?
+
     @abstractmethod
     def monitors(self) -> list[Monitor]:
         """Lista os monitores conectados."""
@@ -23,3 +25,7 @@ class Backend(ABC):
     @abstractmethod
     def launch(self, exe: str) -> None:
         """Abre um aplicativo."""
+
+    def set_pinned(self, handle: int, pinned: bool) -> None:
+        """Fixa a janela por cima das demais, ou solta. Lança OSError se o sistema recusar."""
+        raise NotImplementedError

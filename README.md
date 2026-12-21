@@ -45,6 +45,15 @@ Cada layout pode abrir sites no seu navegador padrão (ex.: "Trabalho" abre o e-
 Quando você aplica o layout, os links abrem como abas. Se o navegador estava fechado, a janela que ele abrir vai
 para a posição salva. Salvar o layout de novo por cima mantém os links.
 
+### Fixar uma janela por cima
+
+No menu, vá em **Fixar janela por cima** e clique na janela. Ela fica na frente das outras, mesmo quando você clica
+em outro app, e aparece marcada na lista. Para soltar, clique nela de novo. Dá para fixar mais de uma.
+
+A janela continua fixada até você soltar ou fechar ela, mesmo se você sair do Snapdesk. Funciona no Windows e no Linux
+(X11); no macOS a opção não aparece, porque o sistema não deixa um app fixar janelas de outro. No Linux, se uma janela
+não estiver na lista, clique em **Atualizar lista** e abra o menu de novo.
+
 Outras opções do menu: **Excluir layout**, **Abrir pasta dos layouts** e **Iniciar com o Windows** (ou **com o sistema** no Mac/Linux).
 
 Dica: no Windows, arraste o ícone da setinha `^` para a barra de tarefas para deixá-lo sempre visível.
@@ -62,7 +71,7 @@ A atualização automática existe a partir da versão 0.3.0. Quem tem uma vers�
 
 ## Limitações conhecidas
 
-- Apps abertos como administrador não podem ser movidos (o Windows bloqueia).
+- Apps abertos como administrador não podem ser movidos nem fixados por cima (o Windows bloqueia).
 - Apps da Microsoft Store (Calculadora, Configurações etc.) podem não reabrir sozinhos, mas são reposicionados se já estiverem abertos.
 - Se um monitor salvo não estiver conectado, as janelas dele vão para o monitor principal.
 - A posição é salva relativa ao monitor, então se a resolução mudar o layout se adapta.
