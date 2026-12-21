@@ -10,7 +10,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install comtypes
-      - run: choco install brave opera opera-gx vivaldi -y --no-progress --ignore-checksums
+      - run: choco install brave opera opera-gx -y --no-progress --ignore-checksums
         continue-on-error: true
       - run: python probe/probe.py
       - uses: actions/upload-artifact@v4
