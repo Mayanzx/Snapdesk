@@ -27,7 +27,7 @@ PATHS = {
 }
 LOCAL = "http://127.0.0.1:8766/"
 WORK = [LOCAL + "?email", "https://example.com/?a=1", LOCAL + "?tarefas"]
-FUN = ["https://www.wikipedia.org/", LOCAL + "?video"]
+FUN = ["https://www.wikipedia.org", LOCAL + "?video"]
 
 
 class Page(http.server.BaseHTTPRequestHandler):
@@ -85,9 +85,12 @@ def main() -> int:
         subprocess.run(["taskkill", "/F", "/IM", os.path.basename(exe)], capture_output=True)
         time.sleep(3)
 
+    def clean(url):  # a barra no fim pode faltar se a página ainda estava carregando
+        return url.rstrip("/")
+
     def tabs(saved):
         # O Opera recém-instalado abre uma página de boas-vindas dele junto.
-        return sorted(sorted(t for t in w.tabs if "opera.com" not in t) for w in saved.windows)
+        return sorted(sorted(clean(t) for t in w.tabs if "opera.com" not in t) for w in saved.windows)
 
     kill()
     skip_first_run(name, exe)
@@ -125,22 +128,34 @@ def main() -> int:
 
     # Uma aba a menos na janela aberta: deve voltar nela, e não na outra.
     extra = LOCAL + "?nova"
-    entry = next(w for w in saved.windows if set(FUN) <= set(w.tabs))
+    entry = next(w for w in saved.windows if FUN[1] in w.tabs)
     entry.tabs.append(extra)
     core.apply(backend, saved, log=log.append)
     time.sleep(3)
     want = sorted([sorted(WORK), sorted([*FUN, extra])])
     check("abre a aba que falta na janela certa", tabs(layout()) == want, tabs(layout()))
 
+    def reopen(how, strict):
+        log = []
+        core.apply(backend, saved, log=log.append)
+        time.sleep(3)
+        back = layout()
+        found = tabs(back) == want if strict else all(
+            any(set(t) <= set(b) for b in tabs(back)) for t in want)
+        check(f"reabre com as abas depois de {how}", found, f"{tabs(back)} {log}")
+        near = all(any(set(map(clean, s.tabs)) <= set(map(clean, b.tabs)) and abs(b.x - s.x) + abs(b.y - s.y) + abs(b.w - s.w) < 0.03
+                       for b in back.windows) for s in saved.windows)
+        check("cada janela volta para o lugar", near, [(w.tabs[:1], w.x, w.y, w.w) for w in back.windows])
+
+    for w in windows():
+        backend.close_window(w.handle)
+    time.sleep(4)
+    check("navegador fechou", not windows())
     kill()
-    log = []
-    core.apply(backend, saved, log=log.append)
-    time.sleep(3)
-    back = layout()
-    check("reabre o navegador com as abas, sem janelas repetidas", tabs(back) == want, f"{tabs(back)} {log}")
-    near = all(any(set(s.tabs) <= set(b.tabs) and abs(b.x - s.x) + abs(b.y - s.y) + abs(b.w - s.w) < 0.03
-                   for b in back.windows) for s in saved.windows)
-    check("cada janela volta para o lugar", near, [(w.tabs[:1], w.x, w.y, w.w) for w in back.windows])
+    reopen("fechar", strict=True)
+    kill()
+    # Depois de uma queda, o Firefox junta as abas recuperadas na janela que acabamos de abrir.
+    reopen("uma queda", strict=name != "firefox")
 
     kill()
     subprocess.Popen([exe, *flags, private, LOCAL + "?segredo"])
