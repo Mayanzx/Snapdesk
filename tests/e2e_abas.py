@@ -115,7 +115,11 @@ def main() -> int:
         backend.place(w.handle, r, "normal")
     time.sleep(1)
 
-    titles = sorted(w.title for w in windows())
+    for _ in range(40):  # espera as duas páginas da frente carregarem
+        titles = sorted(w.title for w in windows())
+        if titles[0].startswith("/?email") and titles[1].startswith("Wikipedia"):
+            break
+        time.sleep(0.5)
     start = time.monotonic()
     saved = layout()
     check("salva as abas de cada janela", tabs(saved) == want, f"{tabs(saved)} em {time.monotonic() - start:.1f}s")
