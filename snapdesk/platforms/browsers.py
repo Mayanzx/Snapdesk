@@ -12,7 +12,9 @@ import time
 
 CHROMIUM = {"chrome.exe", "msedge.exe", "brave.exe", "opera.exe"}
 FIREFOX = {"firefox.exe"}
+APP_MODE = CHROMIUM - {"opera.exe"}  # abrem uma janela sem abas com --app; o Opera ignora o link
 
+UIA_TAB = 50018
 UIA_TAB_ITEM = 50019
 UIA_DOCUMENT = 50030
 UIA_CONTROL_TYPE = 30003
@@ -34,8 +36,10 @@ def is_browser(exe: str) -> bool:
     return _name(exe) in CHROMIUM | FIREFOX
 
 
-def new_window_args(exe: str, urls: list[str]) -> list[str]:
+def new_window_args(exe: str, urls: list[str], popup: bool = False) -> list[str]:
     """Argumentos para abrir uma janela nova com os links."""
+    if popup and _name(exe) in APP_MODE:
+        return [f"--app={urls[0]}"]
     if _name(exe) in FIREFOX:
         # Com dois links ou mais, o Firefox já abre uma janela nova; com um só, abriria uma aba.
         return ["-new-window", *urls] if len(urls) == 1 else list(urls)
@@ -126,6 +130,13 @@ class _Automation:
                 and (e.CurrentAutomationId or "").startswith("view_")
                 or "tabbrowser-tab" in (e.CurrentClassName or "").split()]
 
+    def has_tab_strip(self, root) -> bool:
+        """A janela tem barra de abas? As popups não têm."""
+        found = root.FindAll(SCOPE_DESCENDANTS, self.uia.CreatePropertyCondition(UIA_CONTROL_TYPE, UIA_TAB))
+        items = [found.GetElement(i) for i in range(found.Length)]
+        return any(re.search(r"Tab(Container|Bar|Strip)", e.CurrentClassName or "")
+                   or e.CurrentAutomationId == "tabbrowser-tabs" for e in items)
+
     def address_bar(self, root):
         for prop, value in ((UIA_CLASS_NAME, "OmniboxViewViews"), (UIA_CLASS_NAME, "BraveOmniboxViewViews"),
                             (UIA_CLASS_NAME, "AddressTextfieldView"),  # Opera
@@ -137,6 +148,14 @@ class _Automation:
 
     def profile_button(self, root) -> str:
         for name in ("AvatarToolbarButton", "EdgeAvatarToolbarButton", "BraveAvatarToolbarButton"):
+            elem = root.FindFirst(SCOPE_DESCENDANTS, self.uia.CreatePropertyCondition(UIA_CLASS_NAME, name))
+            if elem:
+                return elem.CurrentName or ""
+        return ""
+
+    def window_name(self, root) -> str:
+        """Nome da janela para o leitor de tela no Chrome, Edge e Brave."""
+        for name in ("BrowserRootView", "BraveBrowserRootView"):
             elem = root.FindFirst(SCOPE_DESCENDANTS, self.uia.CreatePropertyCondition(UIA_CLASS_NAME, name))
             if elem:
                 return elem.CurrentName or ""
@@ -155,13 +174,22 @@ class _Automation:
         return [self.value(found.GetElement(i)) for i in range(found.Length)]
 
 
-def read_tabs(handle: int, exe: str) -> list[str]:
+def read_tabs(handle: int, exe: str) -> tuple[list[str], bool]:
+    """Links das abas e se a janela é uma popup, sem barra de abas."""
     import comtypes
 
     # Cada thread precisa iniciar o COM. Não chamamos CoUninitialize: soltar um objeto depois dele
     # derruba o app, e o Windows já limpa tudo quando a thread termina.
     comtypes.CoInitialize()
-    return _read_tabs(_Automation(), handle, _name(exe) in FIREFOX)
+    ui, firefox = _Automation(), _name(exe) in FIREFOX
+    root = ui.root(handle)
+    tabs = _wait_tabs(ui, root)
+    if is_private(root.CurrentName or "", ui.accessible_name(root), ui.profile_button(root)):
+        return [], False
+    if tabs:
+        return _read_tabs(ui, root, tabs, firefox), False
+    url = _popup_url(ui, root, firefox)
+    return ([url], True) if url else ([], False)
 
 
 def is_blank(handle: int) -> bool:
@@ -184,11 +212,22 @@ def _wait_tabs(ui: _Automation, root) -> list:
     return tabs
 
 
-def _read_tabs(ui: _Automation, handle: int, firefox: bool) -> list[str]:
-    root = ui.root(handle)
-    tabs = _wait_tabs(ui, root)
-    if not tabs or is_private(root.CurrentName or "", ui.accessible_name(root), ui.profile_button(root)):
-        return []
+def _popup_url(ui: _Automation, root, firefox: bool) -> str | None:
+    """Endereço de uma janela sem barra de abas. None se for anônima ou se as abas só não carregaram."""
+    title = root.CurrentName or ""
+    # Popup não tem o botão do perfil. No Chrome e no Brave, a anônima aparece como "Título (Anônima)".
+    if ui.has_tab_strip(root) or ui.window_name(root).startswith(title + " ("):
+        return None
+    bar = ui.address_bar(root)
+    address = ui.value(bar) if bar else ""
+    documents = ui.documents(root, firefox)
+    url = next((u for u in (pick_url(address, d) for d in documents) if u), None)
+    if not url:  # janela de app instalado pelo navegador pode não ter barra de endereço
+        url = guess_url(address or documents[0], documents[0]) if documents else guess_url(address, "")
+    return url if _restorable(url) else None
+
+
+def _read_tabs(ui: _Automation, root, tabs: list, firefox: bool) -> list[str]:
     bar = ui.address_bar(root)
     if not bar:
         return []

@@ -27,12 +27,15 @@ class Backend(ABC):
     def launch(self, exe: str) -> None:
         """Abre um aplicativo."""
 
-    def browser_tabs(self, window: WindowInfo) -> list[str]:
-        """Links das abas abertas na janela, em ordem. Vazio se não for um navegador ou for anônima."""
-        return []
+    def browser_tabs(self, window: WindowInfo) -> tuple[list[str], bool]:
+        """Links das abas abertas na janela, em ordem, e se ela é uma popup (sem barra de abas).
 
-    def open_browser(self, exe: str, urls: list[str]) -> None:
-        """Abre uma janela nova do navegador com os links."""
+        A lista vem vazia se a janela não for de um navegador ou for anônima.
+        """
+        return [], False
+
+    def open_browser(self, exe: str, urls: list[str], popup: bool = False) -> None:
+        """Abre uma janela nova do navegador com os links. Popup: sem barra de abas, se o navegador permitir."""
         raise NotImplementedError
 
     def is_blank_browser(self, window: WindowInfo) -> bool:

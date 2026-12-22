@@ -21,11 +21,12 @@ class FakeBrowser(FakeBackend):
         """windows: lista de (handle, exe, rect, abas)."""
         super().__init__([FULLHD_A], [WindowInfo(h, "Aba", exe, rect) for h, exe, rect, _ in windows])
         self.tabs = {h: list(tabs) for h, _, _, tabs in windows}
+        self.popups = set()
         self.opened = []
         self.restores = []  # janelas que o navegador reabre sozinho ao iniciar
 
     def browser_tabs(self, window):
-        return self.tabs.get(window.handle, [])
+        return self.tabs.get(window.handle, []), window.handle in self.popups
 
     def _open(self, exe, tabs):
         handle = self.next = getattr(self, "next", 100) + 1
@@ -39,9 +40,11 @@ class FakeBrowser(FakeBackend):
     def is_blank_browser(self, window):
         return self.tabs[window.handle] == []
 
-    def open_browser(self, exe, urls):
+    def open_browser(self, exe, urls, popup=False):
         self.opened.append(list(urls))
         self._open(exe, urls)
+        if popup and browsers.new_window_args(exe, urls, True)[0].startswith("--app="):
+            self.popups.add(self.next)
 
     def close_window(self, handle):
         del self.tabs[handle]
@@ -80,6 +83,31 @@ class TabTests(unittest.TestCase):
     def test_each_window_keeps_its_tabs(self):
         layout = Layout.from_dict(saved().to_dict())
         self.assertEqual([w.tabs for w in layout.windows], [WORK, FUN])
+
+    def test_popup_window_reopens_with_its_address(self):
+        feed = "https://site.io/?popout=feed"
+        for exe, popups in ((CHROME, 1), (FIREFOX, 0)):
+            with self.subTest(exe=exe):
+                source = FakeBrowser([(1, exe, LEFT, [feed]), (2, exe, RIGHT, [feed, *WORK])])
+                source.popups = {1}
+                layout = Layout.from_dict(core.capture(source, "L").to_dict())
+                self.assertEqual([w.popup for w in layout.windows], [True, False])
+
+                b = FakeBrowser()
+                for _ in range(2):  # aplicar de novo não duplica
+                    apply(b, layout)
+                    self.assertEqual(sorted(b.tabs.values()), sorted([[feed], [feed, *WORK]]))
+                    self.assertEqual(len(b.popups), popups)
+                    for handle, tabs in b.tabs.items():
+                        self.assertEqual(b.placed[handle][0], LEFT if tabs == [feed] else RIGHT)
+
+    def test_popup_does_not_take_a_window_with_other_tabs(self):
+        source = FakeBrowser([(1, CHROME, LEFT, WORK[:1])])
+        source.popups = {1}
+        b = FakeBrowser([(7, CHROME, RIGHT, WORK)])
+        apply(b, core.capture(source, "L"))
+        self.assertNotIn(7, b.placed)
+        self.assertEqual(b.opened, [WORK[:1]])
 
     def test_old_layout_without_tabs_still_loads(self):
         d = saved().to_dict()
