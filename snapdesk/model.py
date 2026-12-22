@@ -61,6 +61,7 @@ class WindowEntry:
     h: float
     state: str = "normal"
     launch: bool = True   # abrir o app se ele não estiver aberto
+    tabs: list[str] = field(default_factory=list)  # links das abas, se for um navegador
 
 
 @dataclass

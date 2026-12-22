@@ -36,6 +36,24 @@ Funciona em sessões **X11** (GNOME, KDE, XFCE, Cinnamon...). No **Wayland**, o 
 2. Clique com o botão direito no ícone do Snapdesk perto do relógio (pode estar escondido na setinha `^`) e escolha **Salvar layout atual...**. Dê um nome, como "Trabalho" ou "Jogos".
 3. Quando quiser voltar para esse layout, clique no ícone e escolha o nome. O Snapdesk abre os apps que estiverem fechados e coloca cada janela no lugar.
 
+### Abas do navegador
+
+No Windows, ao salvar um layout o Snapdesk guarda também as abas abertas em cada janela do Chrome, Edge, Firefox, Brave
+e Opera. Ao aplicar, ele abre cada janela com as abas dela e coloca no lugar. Se a janela já estiver aberta com pelo menos
+metade das abas, ele aproveita essa janela e abre só as que faltam. Suas outras abas não são fechadas.
+
+Para ler os endereços, o Snapdesk passa rapidamente por todas as abas e volta para a que estava aberta. Por isso as abas
+piscam na tela por alguns segundos ao salvar e ao aplicar.
+
+- Abas de janelas anônimas não são salvas.
+- No Opera, só entram as abas do espaço de trabalho (workspace) que está na tela.
+- Páginas internas do navegador (configurações, nova aba) não são salvas.
+- Sites que pedem login abrem na tela de entrada se a sua sessão tiver expirado.
+- Se você usa mais de um perfil no navegador, as abas reabrem no último perfil usado.
+- Os endereços ficam só no seu computador, no arquivo de layouts.
+
+Layouts salvos antes da versão 0.5.0 não têm abas: salve de novo com o mesmo nome para incluir.
+
 ### Abrir links junto com o layout
 
 Cada layout pode abrir sites no seu navegador padrão (ex.: "Trabalho" abre o e-mail e o Jira). No menu, vá em
@@ -71,6 +89,7 @@ A atualização automática existe a partir da versão 0.3.0. Quem tem uma vers�
 
 ## Limitações conhecidas
 
+- O app do Claude fica fora dos layouts: a janela dele não é salva, movida nem aberta.
 - Apps abertos como administrador não podem ser movidos nem fixados por cima (o Windows bloqueia).
 - Apps da Microsoft Store (Calculadora, Configurações etc.) podem não reabrir sozinhos, mas são reposicionados se já estiverem abertos.
 - Se um monitor salvo não estiver conectado, as janelas dele vão para o monitor principal.
@@ -96,6 +115,7 @@ Os layouts ficam em `%APPDATA%\Snapdesk\layouts.json` (Windows), `~/Library/Appl
 
 - `snapdesk/core.py`: captura e aplicação do layout, sem depender do sistema.
 - `snapdesk/platforms/`: um adaptador por sistema: `windows.py` (API Win32 via `ctypes`), `macos.py` (Acessibilidade via pyobjc) e `linux.py` (X11/EWMH via python-xlib).
+- `snapdesk/platforms/browsers.py`: lê as abas dos navegadores no Windows (UI Automation via comtypes).
 - `snapdesk/tray.py`: ícone e menu na bandeja.
 - `snapdesk/updater.py`: procura, baixa e instala versões novas.
 - `installer/snapdesk.iss`: instalador do Windows (Inno Setup).

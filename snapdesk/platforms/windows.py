@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import ctypes
 import subprocess
+import time
 from ctypes import wintypes
 
 from ..model import Monitor, Rect, WindowInfo
+from . import browsers
 from .base import Backend
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -31,8 +33,11 @@ WS_EX_NOACTIVATE = 0x08000000
 DWMWA_CLOAKED = 14
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 MONITORINFOF_PRIMARY = 1
+WM_CLOSE = 0x0010
 SW_MAXIMIZE = 3
+SW_SHOWNOACTIVATE = 4
 SW_MINIMIZE = 6
+SW_SHOWMINNOACTIVE = 7
 SW_RESTORE = 9
 HWND_TOPMOST = -1
 HWND_NOTOPMOST = -2
@@ -124,6 +129,7 @@ def _title(hwnd) -> str:
 
 class WindowsBackend(Backend):
     can_pin = True
+    can_read_tabs = True
 
     def monitors(self) -> list[Monitor]:
         result: list[Monitor] = []
@@ -205,11 +211,48 @@ class WindowsBackend(Backend):
         if pinned and user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, SW_RESTORE)
 
+    def browser_tabs(self, window: WindowInfo) -> list[str]:
+        if not browsers.is_browser(window.exe):
+            return []
+        hwnd = wintypes.HWND(window.handle)
+        if not user32.IsIconic(hwnd):
+            return browsers.read_tabs(window.handle, window.exe)
+        # Minimizado, o navegador pode esconder as abas: mostra a janela só durante a leitura.
+        wp = WINDOWPLACEMENT()
+        wp.length = ctypes.sizeof(wp)
+        user32.GetWindowPlacement(hwnd, ctypes.byref(wp))
+        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        try:
+            return browsers.read_tabs(window.handle, window.exe)
+        finally:
+            wp.showCmd = SW_SHOWMINNOACTIVE
+            user32.SetWindowPlacement(hwnd, ctypes.byref(wp))
+
+    def open_browser(self, exe: str, urls: list[str]) -> None:
+        self._start([exe, *browsers.new_window_args(exe, urls)])
+
+    def is_blank_browser(self, window: WindowInfo) -> bool:
+        return browsers.is_browser(window.exe) and browsers.is_blank(window.handle)
+
+    def close_window(self, handle: int) -> None:
+        user32.PostMessageW(wintypes.HWND(handle), WM_CLOSE, 0, 0)
+
+    def add_tabs(self, handle: int, exe: str, urls: list[str]) -> None:
+        # O navegador abre os links na última janela usada, então trazemos esta para a frente.
+        browsers.focus(handle)
+        for args in browsers.new_tab_args(exe, urls):
+            self._start([exe, *args])
+            time.sleep(0.3)  # mantém a ordem das abas
+
     def launch(self, exe: str) -> None:
+        self._start([exe])
+
+    @staticmethod
+    def _start(args: list[str]) -> None:
         DETACHED_PROCESS = 0x00000008
         CREATE_NEW_PROCESS_GROUP = 0x00000200
         subprocess.Popen(
-            [exe],
+            args,
             creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
             close_fds=True,
         )

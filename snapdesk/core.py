@@ -8,16 +8,28 @@ from __future__ import annotations
 import os
 import time
 import webbrowser
-from typing import Callable
+from typing import Callable, Iterator
 
 from .model import Layout, Monitor, Rect, WindowEntry, WindowInfo
 from .platforms.base import Backend
 
 Log = Callable[[str], None]
 
+IGNORED_APPS = {"claude"}
+
 
 def _norm(path: str) -> str:
     return os.path.normcase(os.path.normpath(path)) if path else ""
+
+
+def _app_name(exe: str) -> str:
+    name = exe.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+    return name.removesuffix(".exe").removesuffix(".app")
+
+
+def ignored(exe: str) -> bool:
+    """Apps que ficam fora dos layouts: não são salvos, movidos nem abertos."""
+    return _app_name(exe) in IGNORED_APPS
 
 
 def monitor_for(rect: Rect, monitors: list[Monitor]) -> Monitor:
@@ -33,6 +45,8 @@ def capture(backend: Backend, name: str) -> Layout:
     monitors = backend.monitors()
     entries: list[WindowEntry] = []
     for w in backend.windows():
+        if ignored(w.exe):
+            continue
         m = monitor_for(w.rect, monitors)
         wa = m.work_area
         entries.append(WindowEntry(
@@ -44,8 +58,16 @@ def capture(backend: Backend, name: str) -> Layout:
             w=w.rect.width / wa.width,
             h=w.rect.height / wa.height,
             state=w.state,
+            tabs=_read_tabs(backend, w),
         ))
     return Layout(name, monitors, entries)
+
+
+def _read_tabs(backend: Backend, window: WindowInfo) -> list[str]:
+    try:
+        return backend.browser_tabs(window)
+    except Exception:  # noqa: BLE001 - sem as abas, a janela ainda é salva
+        return []
 
 
 def match_monitors(saved: list[Monitor], current: list[Monitor]) -> dict[str, Monitor]:
@@ -100,6 +122,16 @@ def _pick(entry: WindowEntry, pool: list[WindowInfo]) -> WindowInfo | None:
     return same_exe[0]
 
 
+def _url_key(url: str) -> str:
+    return url.split("://", 1)[-1].removeprefix("www.").rstrip("/")
+
+
+def _shared_tabs(saved: list[str], current: list[str]) -> float:
+    """Que parte das abas salvas já está aberta na janela (0.0 a 1.0)."""
+    want = {_url_key(u) for u in saved}
+    return len(want & {_url_key(u) for u in current}) / len(want)
+
+
 def normalize_url(text: str) -> str | None:
     """Aceita 'jira.empresa.com' ou 'https://...'. Devolve None para linhas vazias/comentários."""
     url = text.strip()
@@ -120,11 +152,114 @@ def parse_urls(text: str) -> list[str]:
     return urls
 
 
+def _browser_windows(backend: Backend, entries: list[WindowEntry], launch: bool, timeout: float,
+                     log: Log) -> Iterator[tuple[WindowEntry, int, bool]]:
+    """Acha ou abre a janela de cada entrada com abas. Devolve (entrada, janela, recém-aberta)."""
+    known: dict[int, list[str]] = {}  # abas de cada janela que já estava aberta
+    taken: set[int] = set()
+
+    def best(entry: WindowEntry, windows: list[WindowInfo]) -> tuple[float, WindowInfo | None]:
+        top: tuple[float, WindowInfo | None] = (0.0, None)
+        for w in windows:
+            if w.handle in taken or _norm(w.exe) != _norm(entry.exe):
+                continue
+            if w.handle not in known:
+                known[w.handle] = _read_tabs(backend, w)
+            score = _shared_tabs(entry.tabs, known[w.handle])
+            if score > top[0]:
+                top = (score, w)
+        return top
+
+    def reuse(waiting: list[WindowEntry]) -> Iterator[tuple[WindowEntry, int, bool]]:
+        """Aproveita as janelas abertas, da mais parecida para a menos, e abre as abas que faltam."""
+        while waiting:
+            windows = backend.windows()
+            (score, win), i = max(((best(e, windows), i) for i, e in enumerate(waiting)),
+                                  key=lambda s: (s[0][0], -s[1]))
+            if win is None or score < 0.5:
+                return
+            entry = waiting.pop(i)
+            taken.add(win.handle)
+            have = {_url_key(u) for u in known[win.handle]}
+            missing = [u for u in entry.tabs if _url_key(u) not in have]
+            if missing and launch:
+                try:
+                    backend.add_tabs(win.handle, entry.exe, missing)
+                except Exception as e:  # noqa: BLE001
+                    log(f"  não consegui abrir {len(missing)} aba(s): {e}")
+            yield entry, win.handle, False
+
+    def same_exe(exe: str) -> list[WindowInfo]:
+        return [w for w in backend.windows() if _norm(w.exe) == _norm(exe)]
+
+    # Reaproveitar primeiro evita duplicar janelas quando o layout é aplicado duas vezes.
+    waiting = list(entries)
+    yield from reuse(waiting)
+    if not launch:
+        return
+
+    # Navegador fechado: abre sem nenhum link antes, porque ele pode restaurar sozinho as janelas da
+    # última vez. Mandar os links junto misturaria tudo e deixaria abas repetidas.
+    blank: list[WindowInfo] = []
+    for exe in {_norm(e.exe): e.exe for e in waiting}.values():
+        if same_exe(exe):
+            continue
+        try:
+            backend.launch(exe)
+        except OSError:
+            continue  # o erro aparece logo abaixo, ao abrir os links
+        blank += [w for w in _wait_new_windows(backend, exe, set(), timeout) if _is_blank(backend, w)]
+        known.update({w.handle: [] for w in blank})
+    yield from reuse(waiting)
+
+    opened: set[str] = set()
+    for entry in waiting:
+        before = {w.handle for w in same_exe(entry.exe)}
+        try:
+            backend.open_browser(entry.exe, entry.tabs)
+        except Exception as e:  # noqa: BLE001
+            log(f"  não consegui abrir {entry.exe}: {e}")
+            continue
+        log(f"  abrindo: {entry.exe}")
+        new = _wait_new_windows(backend, entry.exe, before, timeout)
+        if new:
+            opened.add(_norm(entry.exe))
+            yield entry, new[0].handle, True
+    # A janela vazia que o navegador mostrou ao iniciar não serve mais, a não ser que já esteja em uso.
+    for w in blank:
+        if _norm(w.exe) in opened and _is_blank(backend, w):
+            backend.close_window(w.handle)
+
+
+def _is_blank(backend: Backend, window: WindowInfo) -> bool:
+    try:
+        return backend.is_blank_browser(window)
+    except Exception:  # noqa: BLE001 - na dúvida, a janela fica
+        return False
+
+
+def _wait_new_windows(backend: Backend, exe: str, before: set[int], timeout: float) -> list[WindowInfo]:
+    """Espera as janelas novas do navegador aparecerem e pararem de chegar."""
+    deadline = time.monotonic() + timeout
+    new: list[WindowInfo] = []
+    settle = 1.0 if before else 2.0  # abrindo do zero, ele pode restaurar outras janelas
+    changed = time.monotonic()
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        now = [w for w in backend.windows() if w.handle not in before and _norm(w.exe) == _norm(exe)]
+        if {w.handle for w in now} != {w.handle for w in new}:
+            changed = time.monotonic()
+        new = now
+        if new and time.monotonic() - changed >= settle:
+            break
+    return new
+
+
 def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
           timeout: float = 20.0, log: Log = print,
           open_url: Callable[[str], object] = webbrowser.open_new_tab, url_wait: float = 4.0) -> None:
     mon_map = match_monitors(layout.monitors, backend.monitors())
-    pending = list(layout.windows)
+    pending = [e for e in layout.windows if not ignored(e.exe)]
     used: set[int] = set()
 
     def place_available() -> None:
@@ -143,12 +278,37 @@ def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
             pool.remove(win)
             pending.remove(entry)
 
+    # Janelas de navegador com abas salvas vêm primeiro: cada uma precisa da janela certa.
+    restored_urls: set[str] = set()
+    with_tabs_handles: set[int] = set()
+    if backend.can_read_tabs:
+        with_tabs = [e for e in pending if e.tabs]
+        for entry, handle, fresh in _browser_windows(backend, with_tabs, launch_missing, timeout, log):
+            pending.remove(entry)
+            restored_urls.update(_url_key(u) for u in entry.tabs)
+            used.add(handle)
+            with_tabs_handles.add(handle)
+            rect = target_rect(entry, mon_map[entry.monitor_id])
+            try:
+                backend.place(handle, rect, entry.state)
+                if fresh:  # o navegador pode redimensionar a janela sozinho logo ao abrir
+                    time.sleep(1.0)
+                    backend.place(handle, rect, entry.state)
+                log(f"  posicionada: {os.path.basename(entry.exe)} com {len(entry.tabs)} aba(s)")
+            except Exception as e:  # noqa: BLE001
+                log(f"  falhou ao mover {entry.title[:50]}: {e}")
+        if launch_missing:
+            for entry in [e for e in pending if e in with_tabs]:
+                pending.remove(entry)
+                log(f"  não encontrada: {os.path.basename(entry.exe)} - {entry.title[:50]}")
+
     place_available()
 
     # Links: abrem no navegador padrão. Se o navegador estava fechado, a janela que ele abrir
     # é reaproveitada para a posição salva (em vez de abrir o navegador duas vezes).
-    if layout.urls:
-        for url in layout.urls:
+    urls = [u for u in layout.urls if _url_key(u) not in restored_urls]
+    if urls:
+        for url in urls:
             try:
                 open_url(url)
                 log(f"  link: {url}")
@@ -164,6 +324,7 @@ def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
 
     # Abre uma instância para cada janela que falta (ex.: duas janelas do Chrome -> abre duas vezes).
     launched: set[str] = set()
+    unplaced = list(pending)
     for entry in pending:
         key = _norm(entry.exe)
         if not entry.launch:
@@ -185,7 +346,8 @@ def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
     if launched:
         time.sleep(1.0)
         used.clear()
-        pending[:] = [e for e in layout.windows if _norm(e.exe) in launched and e not in missing]
+        used.update(with_tabs_handles)
+        pending[:] = [e for e in unplaced if _norm(e.exe) in launched and e not in missing]
         quiet_log, log = log, (lambda _msg: None)
         place_available()
         log = quiet_log
