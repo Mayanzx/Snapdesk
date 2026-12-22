@@ -34,7 +34,11 @@ FUN = ["https://www.wikipedia.org", LOCAL + "?video"]
 
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = f"<title>{self.path}</title><h1>{self.path}</h1><div role=tab class=Tab>aba da página</div>".encode()
+        body = f"<title>{self.path}</title><h1>{self.path}</h1><div role=tab class=Tab>aba da página</div>"
+        if "abre" in self.path:
+            body += ("<button onclick=\"window.open('/?popout=feed', 'f', 'popup,width=500,height=600')\">"
+                     "abrir popup</button>")
+        body = body.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -175,6 +179,72 @@ def main() -> int:
     secret = layout()
     check("janela anônima não tem as abas salvas", bool(secret.windows) and not any(
         "segredo" in t for w in secret.windows for t in w.tabs), [(w.title, w.tabs) for w in secret.windows])
+
+    # Popup: janela sem barra de abas, que o site abre com window.open.
+    def find_button(ui):
+        """O navegador monta a árvore de acessibilidade aos poucos, então procura por até 15 segundos."""
+        names = []
+        for _ in range(30):
+            for w in windows():
+                found = ui.root(w.handle).FindAll(4, ui.uia.CreatePropertyCondition(browsers.UIA_CONTROL_TYPE, 50000))
+                buttons = [found.GetElement(i) for i in range(found.Length)]
+                names = [b.CurrentName for b in buttons]
+                for button in buttons:
+                    if button.CurrentName == "abrir popup":
+                        return button
+            time.sleep(0.5)
+        print("botão da popup não encontrado:", names, flush=True)
+        return None
+
+    def press_button():
+        ui = browsers._Automation()
+        button = find_button(ui)
+        if button:
+            ui._pattern(button, 10000, ui.api.IUIAutomationInvokePattern).Invoke()
+
+    def close():
+        for w in windows():
+            backend.close_window(w.handle)
+        time.sleep(4)
+        kill()  # se ainda sobrou algo; fechar antes evita que o Firefox ofereça o modo de segurança
+
+    def open_popup(*args):
+        close()
+        subprocess.Popen([exe, *flags, *args, LOCAL + "?abre"])
+        time.sleep(8)
+        layout()  # o navegador só monta a árvore de acessibilidade depois da primeira leitura
+        press_button()
+        time.sleep(4)
+        return layout()
+
+    def popups(saved):
+        return [w for w in saved.windows if any("popout" in t for t in w.tabs)]
+
+    secret = open_popup(private)
+    check("popup anônima abre e não é salva", len(secret.windows) >= 2 and not popups(secret),
+          [(w.title, w.tabs, w.popup) for w in secret.windows])
+
+    saved = open_popup()
+    found = popups(saved)
+    check("salva o endereço da popup", len(found) == 1 and (found[0].popup or name == "firefox") and found[0].tabs == [LOCAL + "?popout=feed"],
+          [(w.title, w.tabs, w.popup) for w in saved.windows])
+    popup = next(w for w in windows() if "popout" in w.title)
+    backend.set_pinned(popup.handle, True)
+    # Larga o bastante para o Opera: a janela comum dele não fica com menos de uns 680 pixels.
+    backend.place(popup.handle, Rect(300, 80, 1010, 680), "normal")
+    time.sleep(1)
+    saved = layout()
+    close()
+    for again in ("reabre a popup fixada e no lugar", "reaplicar não duplica a popup"):
+        log = []
+        core.apply(backend, saved, log=log.append)
+        time.sleep(3)
+        back = layout()
+        now, was = popups(back), popups(saved)
+        ok = len(now) == len(was) == 1 and now[0].pinned and abs(now[0].x - was[0].x) + abs(now[0].w - was[0].w) < 0.03
+        # Opera e Firefox abrem uma janela comum, a não ser que restaurem a popup da sessão anterior.
+        check(again, ok and (now[0].popup or name in ("opera", "firefox")),
+              [(w.title, w.tabs, w.popup, w.pinned, w.x, w.w) for w in back.windows] + log)
     kill()
     return 1 if check.failed else 0
 

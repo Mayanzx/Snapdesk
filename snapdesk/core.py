@@ -48,6 +48,7 @@ def capture(backend: Backend, name: str) -> Layout:
         if ignored(w.exe):
             continue
         m = monitor_for(w.rect, monitors)
+        tabs, popup = _read_tabs(backend, w)
         wa = m.work_area
         entries.append(WindowEntry(
             exe=w.exe,
@@ -58,17 +59,18 @@ def capture(backend: Backend, name: str) -> Layout:
             w=w.rect.width / wa.width,
             h=w.rect.height / wa.height,
             state=w.state,
-            tabs=_read_tabs(backend, w),
+            tabs=tabs,
+            popup=popup,
             pinned=w.pinned if backend.can_pin else None,
         ))
     return Layout(name, monitors, entries)
 
 
-def _read_tabs(backend: Backend, window: WindowInfo) -> list[str]:
+def _read_tabs(backend: Backend, window: WindowInfo) -> tuple[list[str], bool]:
     try:
         return backend.browser_tabs(window)
     except Exception:  # noqa: BLE001 - sem as abas, a janela ainda é salva
-        return []
+        return [], False
 
 
 def match_monitors(saved: list[Monitor], current: list[Monitor]) -> dict[str, Monitor]:
@@ -167,7 +169,7 @@ def parse_urls(text: str) -> list[str]:
 def _browser_windows(backend: Backend, entries: list[WindowEntry], launch: bool, timeout: float,
                      log: Log) -> Iterator[tuple[WindowEntry, int, bool]]:
     """Acha ou abre a janela de cada entrada com abas. Devolve (entrada, janela, recém-aberta)."""
-    known: dict[int, list[str]] = {}  # abas de cada janela que já estava aberta
+    known: dict[int, tuple[list[str], bool]] = {}  # abas de cada janela que já estava aberta, e se é popup
     taken: set[int] = set()
 
     def best(entry: WindowEntry, windows: list[WindowInfo]) -> tuple[float, WindowInfo | None]:
@@ -177,7 +179,11 @@ def _browser_windows(backend: Backend, entries: list[WindowEntry], launch: bool,
                 continue
             if w.handle not in known:
                 known[w.handle] = _read_tabs(backend, w)
-            score = _shared_tabs(entry.tabs, known[w.handle])
+            tabs, popup = known[w.handle]
+            # Sem suporte a popup, o navegador reabre como janela comum, com essa aba só.
+            if popup != entry.popup and not (entry.popup and len(tabs) == 1):
+                continue
+            score = _shared_tabs(entry.tabs, tabs)
             if score > top[0]:
                 top = (score, w)
         return top
@@ -192,7 +198,7 @@ def _browser_windows(backend: Backend, entries: list[WindowEntry], launch: bool,
                 return
             entry = waiting.pop(i)
             taken.add(win.handle)
-            have = {_url_key(u) for u in known[win.handle]}
+            have = {_url_key(u) for u in known[win.handle][0]}
             missing = [u for u in entry.tabs if _url_key(u) not in have]
             if missing and launch:
                 try:
@@ -221,14 +227,14 @@ def _browser_windows(backend: Backend, entries: list[WindowEntry], launch: bool,
         except OSError:
             continue  # o erro aparece logo abaixo, ao abrir os links
         blank += [w for w in _wait_new_windows(backend, exe, set(), timeout) if _is_blank(backend, w)]
-        known.update({w.handle: [] for w in blank})
+        known.update({w.handle: ([], False) for w in blank})
     yield from reuse(waiting)
 
     opened: set[str] = set()
     for entry in waiting:
         before = {w.handle for w in same_exe(entry.exe)}
         try:
-            backend.open_browser(entry.exe, entry.tabs)
+            backend.open_browser(entry.exe, entry.tabs, entry.popup)
         except Exception as e:  # noqa: BLE001
             log(f"  não consegui abrir {entry.exe}: {e}")
             continue

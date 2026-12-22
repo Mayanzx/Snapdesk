@@ -48,6 +48,8 @@ metade das abas, ele aproveita essa janela e abre só as que faltam. Suas outras
 Para ler os endereços, o Snapdesk passa rapidamente por todas as abas e volta para a que estava aberta. Por isso as abas
 piscam na tela por alguns segundos ao salvar e ao aplicar.
 
+- Janelas popup, sem barra de abas, também são salvas a partir da versão 0.6.1. No Chrome, Edge e Brave elas reabrem
+  sem a barra de abas; no Firefox e no Opera, reabrem como uma janela comum.
 - Abas de janelas anônimas não são salvas.
 - No Opera, só entram as abas do espaço de trabalho (workspace) que está na tela.
 - Páginas internas do navegador (configurações, nova aba) não são salvas.

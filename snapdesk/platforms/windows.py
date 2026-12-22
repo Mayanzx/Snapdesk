@@ -211,9 +211,9 @@ class WindowsBackend(Backend):
         if pinned and user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, SW_RESTORE)
 
-    def browser_tabs(self, window: WindowInfo) -> list[str]:
+    def browser_tabs(self, window: WindowInfo) -> tuple[list[str], bool]:
         if not browsers.is_browser(window.exe):
-            return []
+            return [], False
         hwnd = wintypes.HWND(window.handle)
         if not user32.IsIconic(hwnd):
             return browsers.read_tabs(window.handle, window.exe)
@@ -228,8 +228,8 @@ class WindowsBackend(Backend):
             wp.showCmd = SW_SHOWMINNOACTIVE
             user32.SetWindowPlacement(hwnd, ctypes.byref(wp))
 
-    def open_browser(self, exe: str, urls: list[str]) -> None:
-        self._start([exe, *browsers.new_window_args(exe, urls)])
+    def open_browser(self, exe: str, urls: list[str], popup: bool = False) -> None:
+        self._start([exe, *browsers.new_window_args(exe, urls, popup)])
 
     def is_blank_browser(self, window: WindowInfo) -> bool:
         return browsers.is_browser(window.exe) and browsers.is_blank(window.handle)
