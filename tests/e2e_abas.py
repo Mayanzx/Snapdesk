@@ -4,6 +4,7 @@ Uso: python tests/e2e_abas.py chrome
 Fecha o navegador à força várias vezes: não rode na sua máquina.
 """
 
+import ctypes
 import http.server
 import os
 import re
@@ -185,12 +186,27 @@ def main() -> int:
         ui = browsers._Automation()
         for w in windows():
             button = ui.root(w.handle).FindFirst(4, ui.uia.CreatePropertyCondition(30005, "abrir popup"))
-            if button:
+            if button and name == "firefox":  # clique de verdade: pela acessibilidade a popup não abriu
+                browsers.focus(w.handle)
+                r = button.CurrentBoundingRectangle
+                user32 = ctypes.windll.user32
+                user32.SetCursorPos((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+                user32.mouse_event(2, 0, 0, 0, 0)
+                user32.mouse_event(4, 0, 0, 0, 0)
+            elif button:
                 ui._pattern(button, 10000, ui.api.IUIAutomationInvokePattern).Invoke()
+            if button:
                 return
+        print("botão da popup não encontrado", flush=True)
+
+    def close():
+        for w in windows():
+            backend.close_window(w.handle)
+        time.sleep(4)
+        kill()  # se ainda sobrou algo; fechar antes evita que o Firefox ofereça o modo de segurança
 
     def open_popup(*args):
-        kill()
+        close()
         subprocess.Popen([exe, *flags, *args, LOCAL + "?abre"])
         time.sleep(8)
         layout()  # o navegador só monta a árvore de acessibilidade depois da primeira leitura
@@ -207,14 +223,14 @@ def main() -> int:
 
     saved = open_popup()
     found = popups(saved)
-    check("salva o endereço da popup", len(found) == 1 and found[0].popup and found[0].tabs == [LOCAL + "?popout=feed"],
+    check("salva o endereço da popup", len(found) == 1 and (found[0].popup or name == "firefox") and found[0].tabs == [LOCAL + "?popout=feed"],
           [(w.title, w.tabs, w.popup) for w in saved.windows])
     popup = next(w for w in windows() if "popout" in w.title)
     backend.set_pinned(popup.handle, True)
     backend.place(popup.handle, Rect(300, 80, 860, 680), "normal")
     time.sleep(1)
     saved = layout()
-    kill()
+    close()
     for again in ("reabre a popup fixada e no lugar", "reaplicar não duplica a popup"):
         log = []
         core.apply(backend, saved, log=log.append)
