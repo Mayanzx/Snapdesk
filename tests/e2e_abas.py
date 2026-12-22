@@ -182,22 +182,33 @@ def main() -> int:
         "segredo" in t for w in secret.windows for t in w.tabs), [(w.title, w.tabs) for w in secret.windows])
 
     # Popup: janela sem barra de abas, que o site abre com window.open.
+    def find_button(ui):
+        """O navegador monta a árvore de acessibilidade aos poucos, então procura por até 15 segundos."""
+        names = []
+        for _ in range(30):
+            for w in windows():
+                found = ui.root(w.handle).FindAll(4, ui.uia.CreatePropertyCondition(browsers.UIA_CONTROL_TYPE, 50000))
+                buttons = [found.GetElement(i) for i in range(found.Length)]
+                names = [b.CurrentName for b in buttons]
+                for button in buttons:
+                    if button.CurrentName == "abrir popup":
+                        return w, button
+            time.sleep(0.5)
+        print("botão da popup não encontrado:", names, flush=True)
+        return None, None
+
     def press_button():
         ui = browsers._Automation()
-        for w in windows():
-            button = ui.root(w.handle).FindFirst(4, ui.uia.CreatePropertyCondition(30005, "abrir popup"))
-            if button and name == "firefox":  # clique de verdade: pela acessibilidade a popup não abriu
-                browsers.focus(w.handle)
-                r = button.CurrentBoundingRectangle
-                user32 = ctypes.windll.user32
-                user32.SetCursorPos((r.left + r.right) // 2, (r.top + r.bottom) // 2)
-                user32.mouse_event(2, 0, 0, 0, 0)
-                user32.mouse_event(4, 0, 0, 0, 0)
-            elif button:
-                ui._pattern(button, 10000, ui.api.IUIAutomationInvokePattern).Invoke()
-            if button:
-                return
-        print("botão da popup não encontrado", flush=True)
+        w, button = find_button(ui)
+        if button and name == "firefox":  # clique de verdade: o Firefox bloqueia popup sem ação do usuário
+            browsers.focus(w.handle)
+            r = button.CurrentBoundingRectangle
+            user32 = ctypes.windll.user32
+            user32.SetCursorPos((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+            user32.mouse_event(2, 0, 0, 0, 0)
+            user32.mouse_event(4, 0, 0, 0, 0)
+        elif button:
+            ui._pattern(button, 10000, ui.api.IUIAutomationInvokePattern).Invoke()
 
     def close():
         for w in windows():
@@ -238,7 +249,8 @@ def main() -> int:
         back = layout()
         now, was = popups(back), popups(saved)
         ok = len(now) == len(was) == 1 and now[0].pinned and abs(now[0].x - was[0].x) + abs(now[0].w - was[0].w) < 0.03
-        check(again, ok and now[0].popup == (name not in ("opera", "firefox")),
+        # Opera e Firefox abrem uma janela comum, a não ser que restaurem a popup da sessão anterior.
+        check(again, ok and (now[0].popup or name in ("opera", "firefox")),
               [(w.title, w.tabs, w.popup, w.pinned, w.x, w.w) for w in back.windows] + log)
     kill()
     return 1 if check.failed else 0
