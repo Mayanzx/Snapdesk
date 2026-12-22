@@ -75,7 +75,7 @@ A janela continua fixada até você soltar ou fechar ela, mesmo se você sair do
 
 Ao salvar um layout, o Snapdesk guarda quais janelas estão fixadas. Ao aplicar, ele fixa essas janelas de novo e solta
 as que não estavam fixadas quando você salvou. Janelas que não fazem parte do layout ficam como estão. Layouts salvos
-antes dessa opção não mexem nas janelas fixadas: salve de novo com o mesmo nome para incluir.
+antes da versão 0.6.0 não mexem nas janelas fixadas: salve de novo com o mesmo nome para incluir.
 
 Funciona no Windows e no Linux
 (X11); no macOS a opção não aparece, porque o sistema não deixa um app fixar janelas de outro. No Linux, se uma janela
