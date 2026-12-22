@@ -4,7 +4,6 @@ Uso: python tests/e2e_abas.py chrome
 Fecha o navegador à força várias vezes: não rode na sua máquina.
 """
 
-import ctypes
 import http.server
 import os
 import re
@@ -192,22 +191,15 @@ def main() -> int:
                 names = [b.CurrentName for b in buttons]
                 for button in buttons:
                     if button.CurrentName == "abrir popup":
-                        return w, button
+                        return button
             time.sleep(0.5)
         print("botão da popup não encontrado:", names, flush=True)
-        return None, None
+        return None
 
     def press_button():
         ui = browsers._Automation()
-        w, button = find_button(ui)
-        if button and name == "firefox":  # clique de verdade: o Firefox bloqueia popup sem ação do usuário
-            browsers.focus(w.handle)
-            r = button.CurrentBoundingRectangle
-            user32 = ctypes.windll.user32
-            user32.SetCursorPos((r.left + r.right) // 2, (r.top + r.bottom) // 2)
-            user32.mouse_event(2, 0, 0, 0, 0)
-            user32.mouse_event(4, 0, 0, 0, 0)
-        elif button:
+        button = find_button(ui)
+        if button:
             ui._pattern(button, 10000, ui.api.IUIAutomationInvokePattern).Invoke()
 
     def close():
