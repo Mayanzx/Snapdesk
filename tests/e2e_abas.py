@@ -238,7 +238,8 @@ def main() -> int:
           [(w.title, w.tabs, w.popup) for w in saved.windows])
     popup = next(w for w in windows() if "popout" in w.title)
     backend.set_pinned(popup.handle, True)
-    backend.place(popup.handle, Rect(300, 80, 860, 680), "normal")
+    # Larga o bastante para o Opera: a janela comum dele não fica com menos de uns 680 pixels.
+    backend.place(popup.handle, Rect(300, 80, 1010, 680), "normal")
     time.sleep(1)
     saved = layout()
     close()
