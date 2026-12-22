@@ -96,6 +96,26 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(b2.launched, [])  # não abriu o Chrome de novo
         self.assertEqual(b2.placed[50][0], Rect(0, 0, 960, 1040))
 
+    def test_same_title_wins_over_window_order(self):
+        # "Fotos" não existe mais e não pode ficar com a janela "Notas", que tem a posição dela salva.
+        saved = [WindowInfo(1, "Fotos", "explorer.exe", Rect(0, 0, 960, 1040)),
+                 WindowInfo(2, "Notas", "explorer.exe", Rect(1920, 0, 2880, 1080))]
+        layout = core.capture(FakeBackend([FULLHD_A, FULLHD_B], saved), "L")
+        b = FakeBackend([FULLHD_A, FULLHD_B], [WindowInfo(8, "Notas", "explorer.exe", Rect(5, 5, 50, 50)),
+                                               WindowInfo(9, "Outra", "explorer.exe", Rect(5, 5, 50, 50))])
+        core.apply(b, layout, log=lambda _: None)
+        self.assertEqual(b.placed[8][0], Rect(1920, 0, 2880, 1080))
+        self.assertEqual(b.placed[9][0], Rect(0, 0, 960, 1040))
+
+    def test_opening_second_window_keeps_first_in_place(self):
+        saved = [WindowInfo(1, "A", "notas.exe", Rect(0, 0, 960, 1040)),
+                 WindowInfo(2, "B", "notas.exe", Rect(1920, 0, 2880, 1080))]
+        layout = core.capture(FakeBackend([FULLHD_A, FULLHD_B], saved), "L")
+        b = FakeBackend([FULLHD_A, FULLHD_B], [WindowInfo(8, "A", "notas.exe", Rect(5, 5, 50, 50))])
+        core.apply(b, layout, timeout=2, log=lambda _: None)
+        self.assertEqual(b.placed[8][0], Rect(0, 0, 960, 1040))
+        self.assertEqual(b.placed[999][0], Rect(1920, 0, 2880, 1080))
+
     def test_storage_roundtrip(self):
         b = FakeBackend([FULLHD_A], [WindowInfo(1, "A", "a.exe", Rect(0, 0, 100, 100))])
         layout = core.capture(b, "Jogos")

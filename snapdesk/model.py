@@ -62,6 +62,7 @@ class WindowEntry:
     state: str = "normal"
     launch: bool = True   # abrir o app se ele não estiver aberto
     tabs: list[str] = field(default_factory=list)  # links das abas, se for um navegador
+    pinned: bool | None = None  # fixada por cima; None = não foi salvo, então não mexe
 
 
 @dataclass

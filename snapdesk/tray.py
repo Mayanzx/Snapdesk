@@ -240,10 +240,12 @@ class TrayApp:
             if not layout:
                 self.notify(f"Layout '{name}' não encontrado.")
                 return
-            missing: list[str] = []
-            core.apply(self.backend, layout,
-                       log=lambda m: missing.append(m) if "não encontrada" in m else None)
-            self.notify(f"'{name}' aplicado." + (f" {len(missing)} janela(s) não encontrada(s)." if missing else ""))
+            messages: list[str] = []
+            core.apply(self.backend, layout, log=messages.append)
+            missing = sum("não encontrada" in m for m in messages)
+            unpinned = sum("não consegui fixar" in m for m in messages)
+            self.notify(f"'{name}' aplicado." + (f" {missing} janela(s) não encontrada(s)." if missing else "")
+                        + (f" Não consegui fixar {unpinned} janela(s) por cima." if unpinned else ""))
         finally:
             self.busy.release()
 
@@ -262,7 +264,9 @@ class TrayApp:
         self.store.save(layout)
         self.icon.update_menu()
         tabs = sum(len(w.tabs) for w in layout.windows)
-        self.notify(f"'{name}' salvo com {len(layout.windows)} janelas" + (f" e {tabs} aba(s)." if tabs else "."))
+        pinned = sum(bool(w.pinned) for w in layout.windows)
+        self.notify(f"'{name}' salvo com {len(layout.windows)} janelas" + (f" e {tabs} aba(s)." if tabs else ".")
+                    + (f" {pinned} fixada(s) por cima." if pinned else ""))
 
     def edit_links(self, name: str) -> None:
         layout = self.store.get(name)
