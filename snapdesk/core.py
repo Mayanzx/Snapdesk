@@ -59,6 +59,7 @@ def capture(backend: Backend, name: str) -> Layout:
             h=w.rect.height / wa.height,
             state=w.state,
             tabs=_read_tabs(backend, w),
+            pinned=w.pinned if backend.can_pin else None,
         ))
     return Layout(name, monitors, entries)
 
@@ -112,14 +113,25 @@ def target_rect(entry: WindowEntry, mon: Monitor) -> Rect:
     return Rect(left, top, left + round(entry.w * wa.width), top + round(entry.h * wa.height))
 
 
-def _pick(entry: WindowEntry, pool: list[WindowInfo]) -> WindowInfo | None:
-    same_exe = [w for w in pool if _norm(w.exe) == _norm(entry.exe)]
-    if not same_exe:
-        return None
-    for w in same_exe:
-        if w.title == entry.title:
-            return w
-    return same_exe[0]
+def _match(entries: list[WindowEntry], pool: list[WindowInfo],
+           previous: dict[int, int]) -> list[tuple[WindowEntry, WindowInfo]]:
+    """Escolhe uma janela aberta para cada entrada, entre as do mesmo app.
+
+    Os títulos iguais são resolvidos antes, para uma entrada não ficar com a janela de outra.
+    Depois vale a janela que a entrada já tinha recebido (previous: id da entrada -> janela).
+    """
+    pairs = [((w.title == e.title, previous.get(id(e)) == w.handle), e, w)
+             for e in entries for w in pool if _norm(w.exe) == _norm(e.exe)]
+    pairs.sort(key=lambda p: p[0], reverse=True)  # estável: empates seguem a ordem das listas
+    result: list[tuple[WindowEntry, WindowInfo]] = []
+    done: set[int] = set()
+    taken: set[int] = set()
+    for _score, entry, win in pairs:
+        if id(entry) not in done and win.handle not in taken:
+            done.add(id(entry))
+            taken.add(win.handle)
+            result.append((entry, win))
+    return result
 
 
 def _url_key(url: str) -> str:
@@ -261,13 +273,21 @@ def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
     mon_map = match_monitors(layout.monitors, backend.monitors())
     pending = [e for e in layout.windows if not ignored(e.exe)]
     used: set[int] = set()
+    assigned: dict[int, int] = {}  # id da entrada -> janela que ela recebeu
+
+    def restore_pin(entry: WindowEntry, handle: int, current: bool | None = None) -> None:
+        """Fixa ou solta a janela. Vem antes de mover, porque fixar pode restaurar uma minimizada."""
+        if not backend.can_pin or entry.pinned is None or entry.pinned == current:
+            return
+        try:
+            backend.set_pinned(handle, entry.pinned)
+        except Exception as e:  # noqa: BLE001 - a janela ainda pode ser movida
+            log(f"  não consegui {'fixar' if entry.pinned else 'soltar'}: {entry.title[:50]}: {e}")
 
     def place_available() -> None:
         pool = [w for w in backend.windows() if w.handle not in used]
-        for entry in list(pending):
-            win = _pick(entry, pool)
-            if not win:
-                continue
+        for entry, win in _match(pending, pool, assigned):
+            restore_pin(entry, win.handle, win.pinned)
             rect = target_rect(entry, mon_map[entry.monitor_id])
             try:
                 backend.place(win.handle, rect, entry.state)
@@ -275,19 +295,18 @@ def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
             except Exception as e:  # noqa: BLE001
                 log(f"  falhou ao mover {entry.title[:50]}: {e}")
             used.add(win.handle)
-            pool.remove(win)
+            assigned[id(entry)] = win.handle
             pending.remove(entry)
 
     # Janelas de navegador com abas salvas vêm primeiro: cada uma precisa da janela certa.
     restored_urls: set[str] = set()
-    with_tabs_handles: set[int] = set()
     if backend.can_read_tabs:
         with_tabs = [e for e in pending if e.tabs]
         for entry, handle, fresh in _browser_windows(backend, with_tabs, launch_missing, timeout, log):
             pending.remove(entry)
             restored_urls.update(_url_key(u) for u in entry.tabs)
             used.add(handle)
-            with_tabs_handles.add(handle)
+            restore_pin(entry, handle)
             rect = target_rect(entry, mon_map[entry.monitor_id])
             try:
                 backend.place(handle, rect, entry.state)
@@ -345,9 +364,9 @@ def apply(backend: Backend, layout: Layout, *, launch_missing: bool = True,
     # Segunda passada: alguns apps redimensionam a janela sozinhos logo ao abrir.
     if launched:
         time.sleep(1.0)
-        used.clear()
-        used.update(with_tabs_handles)
         pending[:] = [e for e in unplaced if _norm(e.exe) in launched and e not in missing]
+        # Só as janelas recém-abertas voltam para a escolha; as outras já estão no lugar.
+        used.difference_update(assigned[id(e)] for e in pending if id(e) in assigned)
         quiet_log, log = log, (lambda _msg: None)
         place_available()
         log = quiet_log

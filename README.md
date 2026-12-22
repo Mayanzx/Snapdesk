@@ -36,6 +36,9 @@ Funciona em sessões **X11** (GNOME, KDE, XFCE, Cinnamon...). No **Wayland**, o 
 2. Clique com o botão direito no ícone do Snapdesk perto do relógio (pode estar escondido na setinha `^`) e escolha **Salvar layout atual...**. Dê um nome, como "Trabalho" ou "Jogos".
 3. Quando quiser voltar para esse layout, clique no ícone e escolha o nome. O Snapdesk abre os apps que estiverem fechados e coloca cada janela no lugar.
 
+O layout guarda o monitor, a posição e o tamanho de cada janela, se ela estava maximizada ou minimizada e se estava
+[fixada por cima](#fixar-uma-janela-por-cima).
+
 ### Abas do navegador
 
 No Windows, ao salvar um layout o Snapdesk guarda também as abas abertas em cada janela do Chrome, Edge, Firefox, Brave
@@ -68,7 +71,13 @@ para a posição salva. Salvar o layout de novo por cima mantém os links.
 No menu, vá em **Fixar janela por cima** e clique na janela. Ela fica na frente das outras, mesmo quando você clica
 em outro app, e aparece marcada na lista. Para soltar, clique nela de novo. Dá para fixar mais de uma.
 
-A janela continua fixada até você soltar ou fechar ela, mesmo se você sair do Snapdesk. Funciona no Windows e no Linux
+A janela continua fixada até você soltar ou fechar ela, mesmo se você sair do Snapdesk.
+
+Ao salvar um layout, o Snapdesk guarda quais janelas estão fixadas. Ao aplicar, ele fixa essas janelas de novo e solta
+as que não estavam fixadas quando você salvou. Janelas que não fazem parte do layout ficam como estão. Layouts salvos
+antes da versão 0.6.0 não mexem nas janelas fixadas: salve de novo com o mesmo nome para incluir.
+
+Funciona no Windows e no Linux
 (X11); no macOS a opção não aparece, porque o sistema não deixa um app fixar janelas de outro. No Linux, se uma janela
 não estiver na lista, clique em **Atualizar lista** e abra o menu de novo.
 

@@ -12,8 +12,8 @@ from unittest import mock
 if sys.platform != "win32":
     os.environ.setdefault("PYSTRAY_BACKEND", "dummy")  # o menu é testado sem precisar de bandeja
 
-from snapdesk import tray
-from snapdesk.model import Rect, WindowInfo
+from snapdesk import core, tray
+from snapdesk.model import Layout, Rect, WindowInfo
 from snapdesk.platforms import get_backend
 from snapdesk.storage import LayoutStore
 from tests.test_core import FULLHD_A, FakeBackend
@@ -82,6 +82,44 @@ class MenuTests(unittest.TestCase):
         popup.assert_called_once()
         self.assertEqual(popup.call_args[0][0], app.icon._menu_handle[0])
         self.assertEqual(len(app.icon._menu_handle[1]), before + 1)
+
+
+class LayoutPinTests(unittest.TestCase):
+    def saved(self, *pinned):
+        return core.capture(PinBackend([FULLHD_A], [
+            WindowInfo(i, f"J{i}", f"{i}.exe", Rect(0, 0, 960, 1040), pinned=p) for i, p in enumerate(pinned)
+        ]), "L")
+
+    def current(self, *pinned):
+        return PinBackend([FULLHD_A], [
+            WindowInfo(i + 10, f"J{i}", f"{i}.exe", Rect(5, 5, 50, 50), pinned=p) for i, p in enumerate(pinned)
+        ])
+
+    def test_layout_pins_and_releases(self):
+        layout = Layout.from_dict(self.saved(True, False, True).to_dict())
+        b = self.current(False, True, True)
+        b._windows.append(WindowInfo(50, "Fora do layout", "x.exe", Rect(0, 0, 9, 9), pinned=True))
+        core.apply(b, layout, log=lambda _: None)
+        self.assertEqual([w.pinned for w in b.windows()], [True, False, True, True])
+
+    def test_app_opened_by_layout_is_pinned(self):
+        b = self.current()
+        core.apply(b, self.saved(True), timeout=2, log=lambda _: None)
+        self.assertEqual([w.pinned for w in b.windows()], [True])
+
+    def test_old_layout_leaves_pins_alone(self):
+        data = self.saved(False).to_dict()
+        del data["windows"][0]["pinned"]
+        b = self.current(True)
+        core.apply(b, Layout.from_dict(data), log=lambda _: None)
+        self.assertTrue(b.windows()[0].pinned)
+
+    def test_refused_pin_still_moves_window(self):
+        b, log = self.current(False), []
+        b.set_pinned = mock.Mock(side_effect=OSError("acesso negado"))
+        core.apply(b, self.saved(True), log=log.append)
+        self.assertEqual(b.placed[10][0], Rect(0, 0, 960, 1040))
+        self.assertTrue(any("não consegui fixar" in m for m in log))
 
 
 WINDOW = """
@@ -156,6 +194,29 @@ class RealWindowTests(unittest.TestCase):
         self.wait_for(lambda: not self.find("snapdesk-fixada").pinned)
         self.bring_to_front(other)
         self.assertTrue(self.above(other, pinned))
+
+    def test_layout_restores_position_and_pin(self):
+        self.backend = get_backend()
+        a, b = self.open_window("snapdesk-a"), self.open_window("snapdesk-b")
+        self.backend.place(a, Rect(100, 120, 600, 520), "normal")
+        self.backend.place(b, Rect(300, 200, 800, 600), "normal")
+        self.backend.set_pinned(a, True)
+        self.wait_for(lambda: self.find("snapdesk-a").pinned)
+        time.sleep(0.5)
+        before = {t: self.find(t).rect for t in ("snapdesk-a", "snapdesk-b")}
+        layout = core.capture(self.backend, "L")
+        layout.windows = [w for w in layout.windows if w.title in before]  # não mexe no resto da área de trabalho
+
+        self.backend.set_pinned(a, False)
+        self.backend.set_pinned(b, True)
+        self.backend.place(a, Rect(500, 300, 900, 650), "normal")
+        self.backend.place(b, Rect(50, 50, 450, 400), "normal")
+        self.wait_for(lambda: self.find("snapdesk-b").pinned and not self.find("snapdesk-a").pinned)
+
+        core.apply(self.backend, layout, launch_missing=False, log=lambda _: None)
+        self.wait_for(lambda: self.find("snapdesk-a").pinned and not self.find("snapdesk-b").pinned)
+        time.sleep(0.5)
+        self.assertEqual({t: self.find(t).rect for t in before}, before)
 
 
 if __name__ == "__main__":
